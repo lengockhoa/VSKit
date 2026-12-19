@@ -2,9 +2,11 @@
 
 ## Current distribution status
 
-GitHub releases `v1.55.6` through `v1.55.19` retain their VSIX assets. Marketplace publication is paused.
+GitHub releases `v1.55.6` through `v1.55.20` retain their VSIX assets. Marketplace publication is paused.
 
-The current package is GitHub release `v1.55.19`: `dist/vskit-1.55.19.vsix` (2,288,061 bytes; SHA-256 `c1386f9d3f09e10cf98cf783e029600347b8f78351a3df0fefc5ee79b36261c1`). Its manifest confirms `lengockhoa.vskit` `1.55.19`. `VSKit: Export Structure` on a schema's Tables folder exports every table as migration-ready PostgreSQL DDL with PK/UNIQUE/CHECK/FK constraints, indexes, sequences, partitions and comments. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.55.19
+The current package is GitHub release `v1.55.20`: `dist/vskit-1.55.20.vsix` (2,288,047 bytes; SHA-256 `734bb7a613e21313b131fc322e0e933e2cad58f69b9ea6a9ab766f3acdb922a0`). Its manifest confirms `lengockhoa.vskit` `1.55.20`. Browsing a table or running SQL opens the results grid as an editor tab (like a new file) instead of the bottom panel. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.55.20
+
+Previous package: `v1.55.19` (2,288,061 bytes; SHA-256 `c1386f9d3f09e10cf98cf783e029600347b8f78351a3df0fefc5ee79b36261c1`) — Export Structure with keys + indexes. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.55.19
 
 Previous package: `v1.55.18` (2,282,949 bytes; SHA-256 `62b45196bf4f887c8c29bd6147e3dfcce2ac4f86d56aaeb9ae3e908d0cb6a50f`) — Generate Commit Message full sentences. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.55.18
 
@@ -25,14 +27,14 @@ From the repository root, the build script runs the checks in dependency order
 bash scripts/build.sh
 ```
 
-With the current manifest version `1.55.19`, the expected local artifact is
-`dist/vskit-1.55.19.vsix`. Packaging itself does not publish it.
+With the current manifest version `1.55.20`, the expected local artifact is
+`dist/vskit-1.55.20.vsix`. Packaging itself does not publish it.
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.55.19.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.55.20.vsix"
 ```
 
-The package identity is `lengockhoa.vskit`; the package name is lowercase `vskit`. The current `dist/vskit-1.55.19.vsix` is published on GitHub release `v1.55.19`. Marketplace listing availability remains unverified; publication is paused.
+The package identity is `lengockhoa.vskit`; the package name is lowercase `vskit`. The current `dist/vskit-1.55.20.vsix` is published on GitHub release `v1.55.20`. Marketplace listing availability remains unverified; publication is paused.
 
 ## Version policy during this conversion
 

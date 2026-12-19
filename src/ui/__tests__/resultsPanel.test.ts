@@ -2,11 +2,11 @@
 // Unit tests for ResultsPanel — fix round 1 (IMPORTANT #5 BigInt serialization
 // + postMessage rejection surfacing).
 //
-// TASK-RP-001 — the panel is now a `vscode.WebviewViewProvider`. Tests drive
-// `render()` and message handler paths by calling `provider.resolveWebviewView`
-// against a FakeWebviewView. The legacy `createWebviewPanel` mock and the
-// placement settings describe-block are gone — see
-// `resultsPanelViewProvider.test.ts` for the new shell's TDD coverage.
+// Results open as an EDITOR TAB: the `vscode.window.createWebviewPanel` mock
+// materializes a FakeWebviewView (panel double) recorded in `lastView.current`.
+// Tests drive `render()` and message handler paths against it. See
+// `resultsPanelEditorTab.test.ts` / `resultsPanelEditorTabIntegration.test.ts`
+// for the placement-specific coverage.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ---- vscode mock -----------------------------------------------------------
@@ -33,6 +33,7 @@ class FakeWebviewView {
   description: string | undefined;
   title: string | undefined;
   viewType = "VSKit.results";
+  reveal = vi.fn();
   /** True after dispose() fires once. The mock uses this to know when
    *  to re-resolve on the next focus call. */
   isDisposed = false;
@@ -51,35 +52,6 @@ class FakeWebviewView {
 }
 
 const lastView: { current: FakeWebviewView | null } = { current: null };
-
-/** Cached `resolveWebviewView` invocations — the mock implements a
- *  `WebviewViewProvider` whose resolveWebviewView captures the view. Tests
- *  pull `lastView.current` (set at resolve time) to drive messages. */
-const registeredProviders: Array<{
-  viewId: string;
-  options?: unknown;
-  provider: { resolveWebviewView: (view: FakeWebviewView) => unknown };
-}> = [];
-
-/** Drive the most-recently-registered provider to materialize a fresh
- *  `FakeWebviewView` whenever the live one is missing or has been disposed
- *  (mirrors VS Code's lazy resolve when the bottom panel reopens). The
- *  resulting view is recorded in `lastView.current` and receives a
- *  synchronous `ready` so any buffered `lastResults` flushes immediately. */
-function ensureResolved(): FakeWebviewView {
-  const entry = registeredProviders[registeredProviders.length - 1];
-  if (!entry) {
-    throw new Error("ensureResolved: no provider registered yet");
-  }
-  if (lastView.current && !lastView.current.isDisposed) {
-    return lastView.current;
-  }
-  const v = new FakeWebviewView();
-  entry.provider.resolveWebviewView(v);
-  lastView.current = v;
-  v.webview.dispatch({ type: "ready" });
-  return v;
-}
 
 vi.mock("vscode", () => {
   return {
@@ -106,29 +78,15 @@ vi.mock("vscode", () => {
     },
     ViewColumn: { Beside: 1, Active: 2, One: 3, Two: 4, Three: 5 },
     window: {
-      registerWebviewViewProvider: (
-        viewId: string,
-        provider: { resolveWebviewView: (view: FakeWebviewView) => unknown },
-        options?: unknown,
-      ) => {
-        registeredProviders.push({ viewId, options, provider });
-        // NOTE: the mock does NOT auto-resolve at register time — VS Code
-        // resolves the view lazily on first focus, so any `ready` handshake
-        // POSTS the live `lastResults` (not an empty initial state). The
-        // `VSKit.results.focus` executeCommand path below drives that.
-        return { dispose: () => undefined };
+      createWebviewPanel: () => {
+        const v = new FakeWebviewView();
+        lastView.current = v;
+        return v;
       },
       showErrorMessage: vi.fn(async () => undefined),
     },
     commands: {
-      executeCommand: vi.fn(async (cmd: string, ..._rest: unknown[]) => {
-        // The real `VSKit.results.focus` triggers VS Code to resolve the
-        // provider's view if it isn't materialized yet — simulate that.
-        if (cmd === "VSKit.results.focus") {
-          ensureResolved();
-        }
-        return undefined;
-      }),
+      executeCommand: vi.fn(async (_cmd: string, ..._rest: unknown[]) => undefined),
     },
     workspace: {
       getConfiguration: vi.fn(() => ({ get: (_key: string) => undefined })),
@@ -152,24 +110,14 @@ function makeRunnerStub(): QueryRunner {
   } as unknown as QueryRunner;
 }
 
-/** Construct a panel AND register it as a `WebviewViewProvider` (the step
- *  `extension.ts` performs at activation). Mirrors the production wiring
- *  closely enough that subsequent `panel.render()` → focus → resolve
- *  chains Just Work via the auto-resolve in the mock. */
+/** Construct a panel. The editor tab is created lazily by the first
+ *  `render()` / `show()` via the `createWebviewPanel` mock. */
 function makePanel(opts: { runner: QueryRunner; saveContext?: unknown; title?: string }): ResultsPanel {
-  const panel = new ResultsPanel({
+  return new ResultsPanel({
     runner: opts.runner,
     saveContext: opts.saveContext as never,
     title: opts.title,
   });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
-  // Production step — extension.ts does this; tests inline it.
-  vscode.window.registerWebviewViewProvider(
-    ResultsPanel.viewId,
-    panel as unknown as { resolveWebviewView: (view: FakeWebviewView) => unknown },
-    { webviewOptions: { retainContextWhenHidden: true } },
-  );
-  return panel;
 }
 
 /** Construct a panel, render a result set, and resolve a fresh view — a
@@ -185,17 +133,14 @@ function panelWith(
   return { panel, fake };
 }
 
-/** Resolve a fresh view NOW (re-creates if lastView was disposed). Used by
- *  session-epoch tests that simulate a dispose + recreate cycle. */
+/** The live editor-tab double. After dispose() + render() the panel has
+ *  re-created the tab, so this returns the NEW instance. */
 function resolveView(_panel?: ResultsPanel): FakeWebviewView {
-  // Force a re-resolve by clearing the cached reference.
-  lastView.current = null;
-  return ensureResolved();
+  return lastView.current!;
 }
 
 beforeEach(() => {
   lastView.current = null;
-  registeredProviders.length = 0;
   vi.clearAllMocks();
 });
 
@@ -332,7 +277,6 @@ describe("ResultsPanel — postMessage surface (IMPORTANT #5)", () => {
   it("postMessage được gọi với rows đã sanitize (không còn BigInt)", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -360,7 +304,6 @@ describe("ResultsPanel — postMessage surface (IMPORTANT #5)", () => {
   it("postMessage rejection được surface (không void)", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -410,7 +353,6 @@ describe("ResultsPanel — postMessage surface (IMPORTANT #5)", () => {
   it("postMessage sync throw cũng được surface", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -460,7 +402,6 @@ describe("ResultsPanel — handleMessage loadMore (TASK-204)", () => {
   function newPanel() {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -621,7 +562,6 @@ describe("ResultsPanel — append-aware render (TASK-AH-002)", () => {
 
   it("preserves old-tab caches while invalidating only appended indexes", () => {
     const panel = new ResultsPanel({ runner: makeRunnerStub() });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const internal = panel as unknown as Internals;
     internal.distinctCache.set("0::id", {});
     internal.distinctCache.set("1::id", {});
@@ -651,7 +591,6 @@ describe("ResultsPanel — append-aware render (TASK-AH-002)", () => {
 
   it("appendBase at or beyond the result edge preserves caches and generation", () => {
     const panel = new ResultsPanel({ runner: makeRunnerStub() });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const internal = panel as unknown as Internals;
     internal.distinctCache.set("0::id", {});
     const generation = internal.statementGeneration;
@@ -681,7 +620,6 @@ describe("ResultsPanel — sanitizeStatementResult batched wire shape (TASK-006 
   it("state post carries boolean batched, never the live cursor handle", () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -747,7 +685,6 @@ describe("ResultsPanel — typed state dialect + declared columnTypes (TASK-007 
       runner,
       ...(saveContext ? { saveContext: saveContext as never } : {}),
     });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -826,7 +763,6 @@ describe("ResultsPanel — typed state dialect + declared columnTypes (TASK-007 
         listColumnTypes: async () => ({ id: "int4", name: "varchar" }),
       } as never,
     });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -873,7 +809,6 @@ describe("ResultsPanel — typed state dialect + declared columnTypes (TASK-007 
           listColumnTypes: async () => ({ id: "int4" }),
         } as never,
       });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
       panel.render(
         [
           {
@@ -919,7 +854,6 @@ describe("ResultsPanel — header (A14)", () => {
   it('render(results, "Browse x at T") → the render post AND every later post (e.g. "ready") carry that header, not blank', async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -984,7 +918,6 @@ describe("ResultsPanel — TASK-RLX02-003 cancel path", () => {
   } {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -1036,7 +969,6 @@ describe("ResultsPanel — TASK-RLX02-003 cancel path", () => {
   it("Test #2 — post-settlement cancel preserves done state and never toasts a cancellation error", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     // Render a settled 'done' result with no in-flight work.
     panel.render(
       [
@@ -1192,7 +1124,6 @@ describe("ResultsPanel — TASK-ARP02-002 session epoch (panel-close race)", () 
       runner,
       saveContext: { getDriver: () => null, listPkColumns: async () => [] } as never,
     });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(results, "hdr");
     const fake = resolveView(panel);
 
@@ -1326,7 +1257,6 @@ describe("ResultsPanel — TASK-ARP02-002 session epoch (panel-close race)", () 
       listPkColumns: () => listPk.promise,
     } as never;
     const panel = new ResultsPanel({ runner, saveContext: saveCtx });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render([oldSqlResult("SELECT * FROM app.users")], "hdr");
     const fake = lastView.current!;
     fake.webview.dispatch({
@@ -1383,7 +1313,6 @@ describe("ResultsPanel — TASK-ARP02-002 session epoch (panel-close race)", () 
       listPkColumns: async () => ["id"],
     } as never;
     const panel = new ResultsPanel({ runner, saveContext: saveCtx });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -1520,7 +1449,6 @@ describe("ResultsPanel — TASK-ARP03-003 limited statements (wire + silent load
   it("ARP03-003 #1 — limited statement rides every state post (resultLimited survives sanitize), no render-time error", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     showErrMock().mockClear();
     panel.render([limitedStatement()], "hdr");
     const fake = lastView.current!;
@@ -1551,7 +1479,6 @@ describe("ResultsPanel — TASK-ARP03-003 limited statements (wire + silent load
   it("ARP03-003 #2 (DEFENSIVE/UNIT-LEVEL) — loadMore rejection on a limited statement is silent at the panel boundary, stale state reposted", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     // Pre-populate lastResults with a LIMITED statement via an initial render.
     panel.render([limitedStatement()], "hdr");
     const fake = lastView.current!;
@@ -1592,7 +1519,6 @@ describe("ResultsPanel — TASK-ARP03-003 limited statements (wire + silent load
   it("ARP03-003 #3 (regression pin) — genuine loadMore error on a NON-limited statement still toasts exactly once", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     // NO resultLimited on this statement.
     panel.render([limitedStatement({ resultLimited: undefined })], "hdr");
     const fake = lastView.current!;
@@ -1642,7 +1568,6 @@ describe("ResultsPanel — TASK-ARP03-003 limited statements (wire + silent load
       listPkColumns: async () => ["id"],
     } as never;
     const panel = new ResultsPanel({ runner, saveContext: saveCtx });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     // Limited statement: BOTH markers set (002 sets them together), plus a
     // (closed) cursor handle so closeStatementCursor has something to close.
     panel.render(
@@ -1763,7 +1688,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
   it("#1 — pending(running) and done ride the wire as distinct state posts; the pending field flows through sanitize", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     // The runner flow calls setBusy(true) before posting the pending snapshot.
     panel.setBusy(true);
     const pendingStmt = {
@@ -1826,7 +1750,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
   it("#2 — cancelled, error, and done ride the wire as three distinct statuses with the error text preserved", () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const results: StatementResult[] = [
       // cancelled statement: no result, no error, no batched
       {
@@ -1870,7 +1793,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
   it("#3 — resultLimited + cursorClosed statement: loadMore is a silent panel-level no-op (no runner call, no busy flip, no toast)", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const limitedStmt: StatementResult = {
       index: 0,
       sql: "SELECT * FROM bigquery.public.x",
@@ -1929,7 +1851,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
   it("#4 — token-less statement (batched: false): loadMore is a silent panel-level no-op; no runner call, no busy state, state re-posted unchanged", async () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const tokenlessStmt: StatementResult = {
       index: 0,
       sql: "SELECT * FROM bigquery.public.x",
@@ -1984,7 +1905,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
       durationMs: 0,
     };
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render([oldStmt], "bq-hdr");
     const fake = lastView.current!;
     fake.webview.dispatch({ type: "loadMore", index: 0 });
@@ -2035,7 +1955,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
       durationMs: 0,
     };
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render([original], "bq-hdr");
     const fake = lastView.current!;
     fake.webview.dispatch({ type: "loadMore", index: 0 });
@@ -2076,7 +1995,6 @@ describe("ResultsPanel — BQ-03.4 BigQuery states", () => {
   it("#7 — postgres header string flows through to every state post unchanged (regression pin)", () => {
     const runner = makeRunnerStub();
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     const header = "Run at 2026-09-03T00:00:00.000Z — postgres@localhost/db";
     panel.render(
       [

@@ -774,27 +774,15 @@ export async function activate(
       void vscode.commands.executeCommand("VSKit.selectActiveSchema");
     },
     // ACTIVE-SCHEMA chip — initial seed so the chip shows the right label
-    // before any user interaction. `resolveWebviewView` calls this once.
+    // before any user interaction. Called once per results-panel creation.
     initialActiveSchema: () => {
       const id = mgr.getActive()?.id;
       return { schema: id ? mgr.getActiveSchema(id) : undefined, connectionId: id };
     },
   });
   panel.setExtensionUri(context.extensionUri);
-  // TASK-RP-001 — register the panel as a `WebviewViewProvider` whose view
-  // lives in the bottom panel container (next to Terminal). The legacy
-  // `createWebviewPanel` shell + `VSKit.resultsPlacement` setting +
-  // `moveEditorToBelowGroup`/`AboveGroup` placement paths are gone —
-  // `package.json` owns the `VSKit-results` webview view contribution.
-  // `retainContextWhenHidden` keeps the panel's render state alive when
-  // the user docks it away and back, mirroring the editor-area shell.
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(
-      ResultsPanel.viewId,
-      panel,
-      { webviewOptions: { retainContextWhenHidden: true } },
-    ),
-  );
+  // Results open as an editor tab (like a new file) — ResultsPanel.show()
+  // creates the `VSKit.results` webview panel on the first render.
   context.subscriptions.push(panel);
 
   // TASK-002 — wire `VSKit.browseTableData` (double-click/Enter on table/view nodes

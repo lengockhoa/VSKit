@@ -2,6 +2,13 @@
 
 Track session-level execution details.
 
+## 2026-12-19 — Results as an editor tab, v1.55.20
+
+- Owner request: VSKit Results should open "như tạo file mới" — selecting a table or running SQL brings results to the editor work area. ResultsPanel switched from a bottom-panel `WebviewViewProvider` (cycle RP, v1.51.7) back to one reused `createWebviewPanel("VSKit.results", …, ViewColumn.Active)` editor tab; tab title = browsed table. Removed the `VSKit-results` panel container/view and `onView:VSKit.results` activation; `webview/VSKit.results/context` menu kept.
+- Bug fixed on the way (Sol advisor finding): the active-schema chip seed was posted before the webview listened, so the chip showed the literal `$(symbol-namespace) default`; the seed now posts on `ready`.
+- Tests: 15 results-panel test files migrated to editor-tab mocks; bottom-panel regression net replaced by `resultsPanelEditorTabIntegration.test.ts` (9 cases) + `resultsPanelEditorTab.test.ts`. Full suite 4,799 passed / 4 skipped (319 files). `aiChatPanelPolicy` #3 failed once under full load and passed on reruns (pre-existing flake, untouched).
+- Package `dist/vskit-1.55.20.vsix`, 2,288,047 bytes, SHA-256 `734bb7a613e21313b131fc322e0e933e2cad58f69b9ea6a9ab766f3acdb922a0`; installed locally into VS Code.
+
 ## 2026-10-27 — Generate Commit Message speed rework, v1.55.16
 
 - Owner directive: fastest possible usable draft. Implemented: ONE model call per click (guard retry pass deleted); ONE short line output (8–16 words, ≤72 chars, Vietnamese preferred, Conventional Commits prefix when it fits); guard now rejects only empty/clearly-non-commit output. Routing decoupled from the chat engine: `builtin-direct` provider request when backend + Lite model are configured, else `omp -p` print-mode one-shot (`--thinking low`, `--no-tools/--no-extensions/--no-skills/--no-rules/--no-session`, `--max-time 100`), verified live on omp 18.12.6 before adoption. Git context shrunk to 4 KiB UTF-8 (`GIT_DIFF_MAX_BYTES`), file cap 40, path cap 100 chars; lockfile/generated hunks suppressed when a source section exists. Diagnostics record the real route per line; `route.selected` + phase timings kept.

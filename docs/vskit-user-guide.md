@@ -13,12 +13,12 @@ bash scripts/build.sh
 For the current package version, install with:
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.55.19.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.55.20.vsix"
 ```
 
 To install on another machine, copy the `.vsix` file there, open VS Code's Command Palette, run `Extensions: Install from VSIX...`, and select the file. Reload VS Code if prompted.
 
-The current package is `1.55.19` (Export Structure on the Tables folder exports every table with keys + indexes as migration-ready DDL); Marketplace publication remains paused.
+The current package is `1.55.20` (results open as an editor tab like a new file instead of the bottom panel); Marketplace publication remains paused.
 
 ### Diagnostics cho nút commit-message
 
@@ -105,7 +105,7 @@ execute).
 
 ## Results
 
-Kết quả SQL luôn mở ở panel dưới màn hình (cạnh tab Terminal) — không thể đổi vị trí.
+Kết quả SQL mở thành một tab trong vùng editor, giống như tạo file mới: chọn table (double-click/Enter trong Schema Explorer) hoặc chạy SQL Query → tab **VSKit Results** hiện ngay trong nhóm editor đang làm việc, tiêu đề tab là tên table đang xem. Lần chạy sau dùng lại cùng tab; đóng tab rồi chạy lại sẽ mở tab mới. Có thể kéo tab sang nhóm editor khác như mọi file.
 
 ### DDL/DML status card (R12)
 

@@ -1,15 +1,14 @@
 // src/ui/__tests__/resultsPanelViewManifest.test.ts
-// TASK-RP-003 — manifest guards for the Results panel home.
+// Manifest guards for the Results editor-tab home.
 //
-// Asserts that `package.json` declares:
-//   - `contributes.viewsContainers.panel` containing { id: "VSKit-results", ... }
-//   - `contributes.views["VSKit-results"]` containing the webview view
-//   - `activationEvents` includes "onView:VSKit.results"
-//   - `contributes.configuration.properties["VSKit.resultsPlacement"]` is gone
-//   - existing `contributes.views.VSKit` (schemaTree, adminTree) is intact
-//   - the help-grid menu key `webview/VSKit.results/context` is intact
-//   - the view id matches `ResultsPanel.viewId === "VSKit.results"`
-//   - and that the panel view id + ".focus" === "VSKit.results.focus".
+// Asserts that `package.json`:
+//   - declares NO `VSKit-results` panel container / view (results are an
+//     editor tab created by createWebviewPanel, not a bottom-panel view)
+//   - has no `onView:VSKit.results` activation event
+//   - no longer has `contributes.configuration.properties["VSKit.resultsPlacement"]`
+//   - keeps `contributes.views.VSKit` (schemaTree, adminTree) intact
+//   - keeps the help-grid menu key `webview/VSKit.results/context`, which is
+//     keyed by the panel's webview viewType (`ResultsPanel.viewId`).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
@@ -47,7 +46,6 @@ vi.mock("vscode", () => {
     ViewColumn: { Beside: 1, Active: 2, One: 3, Two: 4, Three: 5 },
     window: {
       createWebviewPanel: vi.fn(),
-      registerWebviewViewProvider: vi.fn(() => ({ dispose: vi.fn() })),
       showErrorMessage: vi.fn(async () => undefined),
       showInformationMessage: vi.fn(async () => undefined),
     },
@@ -99,48 +97,29 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe("TASK-RP-003 — package.json manifest guards for Results panel home", () => {
-  // ---- Case 1 — happy ----------------------------------------------------
-  it("case 1: panel views container + webview view are declared", () => {
+describe("package.json manifest guards for Results editor-tab home", () => {
+  // ---- Case 1 - bottom-panel contribution is gone ------------------------
+  it("case 1: no VSKit-results panel container or view; VSKit activity bar views intact", () => {
     const { json } = loadManifest();
     const containers = json.contributes.viewsContainers ?? {};
     const views = json.contributes.views ?? {};
 
-    // 1. panel container exists with the right shape
-    expect(Array.isArray(containers.panel)).toBe(true);
-    const panelContainer = (containers.panel as Array<Record<string, unknown>>).find(
-      (c) => c.id === "VSKit-results",
-    );
-    expect(panelContainer).toBeDefined();
-    expect(panelContainer!.title).toBe("VSKit Results");
-    expect(typeof panelContainer!.icon).toBe("string");
-    expect((panelContainer!.icon as string).length).toBeGreaterThan(0);
+    const panelContainers = (containers.panel ?? []) as Array<Record<string, unknown>>;
+    expect(panelContainers.find((c) => c.id === "VSKit-results")).toBeUndefined();
+    expect(views["VSKit-results"]).toBeUndefined();
+    const allViewIds = Object.values(views).flat().map((v) => v.id);
+    expect(allViewIds).not.toContain("VSKit.results");
 
-    // 2. the webview view is registered into that container
-    const panelViews = views["VSKit-results"];
-    expect(Array.isArray(panelViews)).toBe(true);
-    const resultsView = (panelViews as Array<Record<string, unknown>>).find(
-      (v) => v.id === "VSKit.results",
-    );
-    expect(resultsView).toBeDefined();
-    expect(resultsView!.type).toBe("webview");
-
-    // 3. existing VSKit activitybar container + views are untouched.
+    // Existing VSKit activitybar container + views are untouched.
     const activityBar = containers.activitybar;
     expect(Array.isArray(activityBar)).toBe(true);
-    const activityContainer = (activityBar as Array<Record<string, unknown>>).find(
-      (c) => c.id === "VSKit",
-    );
-    expect(activityContainer).toBeDefined();
-
-    const vskitViews = views.VSKit;
-    expect(Array.isArray(vskitViews)).toBe(true);
-    const ids = (vskitViews as Array<Record<string, unknown>>).map((v) => v.id);
+    expect((activityBar as Array<Record<string, unknown>>).some((c) => c.id === "VSKit")).toBe(true);
+    const ids = (views.VSKit as Array<Record<string, unknown>>).map((v) => v.id);
     expect(ids).toContain("VSKit.schemaTree");
     expect(ids).toContain("VSKit.adminTree");
   });
 
-  // ---- Case 2 — edge (negative) ------------------------------------------
+  // ---- Case 2 - edge (negative) ------------------------------------------
   it("case 2: resultsPlacement configuration property is gone", () => {
     const { json, raw } = loadManifest();
     const props = json.contributes.configuration?.properties ?? {};
@@ -149,36 +128,25 @@ describe("TASK-RP-003 — package.json manifest guards for Results panel home", 
     expect(raw.includes("resultsPlacement")).toBe(false);
   });
 
-  // ---- Case 3 — edge (consistency / malformed guard) ---------------------
-  it("case 3: manifest is valid JSON with activation event and intact VSKit config keys", () => {
+  // ---- Case 3 - edge (consistency / malformed guard) ---------------------
+  it("case 3: no onView:VSKit.results activation, intact config keys, results context menu preserved", () => {
     const { json } = loadManifest();
-    // JSON.parse already ran in loadManifest; throwing in it would fail this
-    // test before the expect() block. Also sanity-check the activation event.
     expect(Array.isArray(json.activationEvents)).toBe(true);
-    expect(json.activationEvents).toContain("onView:VSKit.results");
+    expect(json.activationEvents).not.toContain("onView:VSKit.results");
 
-    // Pre-existing config keys still present.
     const props = json.contributes.configuration?.properties ?? {};
     expect("VSKit.batchSize" in props).toBe(true);
     expect("VSKit.showRunLens" in props).toBe(true);
 
-    // Help-Grid menu for the results webview is preserved.
+    // Help-Grid menu for the results webview is preserved (keyed by viewType).
     const menus = json.contributes.menus ?? {};
     expect("webview/VSKit.results/context" in menus).toBe(true);
   });
 
-  // ---- Case 4 — unit (cross-check with code) -----------------------------
-  it("case 4: view id matches ResultsPanel.viewId from TASK-RP-001", () => {
+  // ---- Case 4 - unit (cross-check with code) -----------------------------
+  it("case 4: the context-menu key's viewType matches ResultsPanel.viewId", () => {
     const { json } = loadManifest();
-    const viewIdFromCode = ResultsPanel.viewId;
-    expect(viewIdFromCode).toBe("VSKit.results");
-
-    const views = json.contributes.views ?? {};
-    const panelViews = views["VSKit-results"] as Array<Record<string, unknown>>;
-    expect(panelViews).toBeDefined();
-    expect(panelViews[0]!.id).toBe(viewIdFromCode);
-
-    // The view id + ".focus" is what `show()` executes to reveal the view.
-    expect(`${panelViews[0]!.id}.focus`).toBe("VSKit.results.focus");
+    expect(ResultsPanel.viewId).toBe("VSKit.results");
+    expect(`webview/${ResultsPanel.viewId}/context` in (json.contributes.menus ?? {})).toBe(true);
   });
 });

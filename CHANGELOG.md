@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.55.20] — 2026-12-19
+
+- **Results now open as an editor tab, like a new file.** Browsing a table (double-click/Enter in Schema Explorer) or running a SQL query opens the **VSKit Results** grid as a tab in the active editor group instead of the bottom panel next to Terminal. The tab is titled after the browsed table, is reused by later runs, and can be dragged to any editor group; closing it and running again opens a fresh tab. The bottom-panel `VSKit Results` container is removed.
+
 ## [1.55.19] — 2026-11-25
 
 - **Export Structure now emits keys and indexes.** Right-click the **Tables** folder of a schema → `VSKit: Export Structure` exports every table of that schema as migration-ready PostgreSQL DDL; on a single table it exports that table. Output includes column defaults, identity and generated columns, `PRIMARY KEY` / `UNIQUE` / `CHECK` / `EXCLUDE` constraints, every index (unique, partial, expression, any method), `FOREIGN KEY`s with `ON DELETE/UPDATE` actions (emitted last as `ALTER TABLE … ADD CONSTRAINT` so the script replays in any order), sequences + `OWNED BY`, partitioned tables and partitions, unlogged tables and table/column/index comments. The DDL is copied to the clipboard and opened in an untitled SQL editor.

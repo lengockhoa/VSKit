@@ -73,7 +73,12 @@ class FakeWebviewView {
   fireDidDispose() {
     for (const h of this.didDisposeHandlers) h();
   }
-  dispose() {}
+  isDisposed = false;
+  reveal(_col?: unknown) {}
+  dispose() {
+    this.isDisposed = true;
+    this.fireDidDispose();
+  }
 }
 class FakeWebviewPanel {
   webview = new FakeWebview();
@@ -98,10 +103,6 @@ class FakeWebviewPanel {
   }
 }
 
-const providerStore: Array<{
-  viewId: string;
-  provider: { resolveWebviewView: (view: unknown) => unknown };
-}> = [];
 const lastView: { current: FakeWebviewView | null } = { current: null };
 const lastPanel: { current: FakeWebviewPanel | null } = { current: null };
 
@@ -122,33 +123,17 @@ vi.mock("vscode", () => {
     },
     ViewColumn: { Beside: 1, Active: 2, One: 3, Two: 4, Three: 5 },
     window: {
-      registerWebviewViewProvider: (
-        viewId: string,
-        provider: { resolveWebviewView: (view: unknown) => unknown },
-        _options?: unknown,
-      ) => {
-        providerStore.push({ viewId, provider });
-        lastView.current = null;
-        lastPanel.current = null;
-        return { dispose: () => undefined };
+      createWebviewPanel: () => {
+        const v = new FakeWebviewView();
+        lastView.current = v;
+        lastPanel.current = v as never;
+        return v;
       },
       showErrorMessage: vi.fn(async () => undefined),
     },
 
     commands: {
-      executeCommand: vi.fn(async (cmd: string, ..._rest: unknown[]) => {
-        if (cmd === "VSKit.results.focus" && providerStore.length > 0) {
-          if (lastView.current && !(lastView.current as unknown as { isDisposed?: boolean }).isDisposed) {
-            return undefined;
-          }
-          const provider = providerStore[providerStore.length - 1]!.provider;
-          const v = new FakeWebviewView();
-          (provider as { resolveWebviewView: (v: unknown) => unknown }).resolveWebviewView(v);
-          lastView.current = v;
-          lastPanel.current = v as unknown as FakeWebviewPanel;
-        }
-        return undefined;
-      }),
+      executeCommand: vi.fn(async (_cmd: string, ..._rest: unknown[]) => undefined),
     },
 
     workspace: { onDidChangeConfiguration: () => ({ dispose: () => undefined }) },
@@ -305,7 +290,6 @@ function stateMessages(fake: FakeWebviewPanel) {
 
 beforeEach(() => {
   lastView.current = null;
-  providerStore.length = 0;
   lastPanel.current = null;
   vi.clearAllMocks();
 });
@@ -333,7 +317,6 @@ describe("ResultsPanel — handleRequery adopts batched cursor (Fix R1 critical 
       runSql,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -401,7 +384,6 @@ describe("ResultsPanel — handleRequery adopts batched cursor (Fix R1 critical 
       runSql,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -472,7 +454,6 @@ describe("ResultsPanel — handleRequery closes previous batched cursor (Fix R1 
     } as unknown as QueryRunner;
 
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -558,7 +539,6 @@ describe("ResultsPanel — post-commit requery closes previous batched cursor fi
     // Statement 0 currently holds an OPEN batched cursor (Postgres
     // single-SELECT streaming shape).
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -624,7 +604,6 @@ describe("ResultsPanel — handleRequery plain results path (Fix R1)", () => {
       runSql,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -687,7 +666,6 @@ describe("ResultsPanel — handleRequery state-transition order (Fix R2 critical
       runSql,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -747,7 +725,6 @@ describe("ResultsPanel — handleRequery syncs runner cursor (Fix R2 critical #2
     await runner.run([makeStmt("SELECT id FROM t")], () => undefined);
 
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -897,7 +874,6 @@ describe("ResultsPanel — keyset paging (TASK-004 cycle Y)", () => {
       listPkColumns: async () => opts.pkColumns ?? [],
     };
     const panel = new ResultsPanel({ runner, saveContext });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
     panel.render(
       [
         {
@@ -1088,11 +1064,6 @@ describe("ResultsPanel — handleRequery strips one leading clause keyword (TASK
       runSql,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(
-      ResultsPanel.viewId,
-      panel,
-      { webviewOptions: { retainContextWhenHidden: true } },
-    );
     panel.render(
       [
         {
@@ -1143,11 +1114,6 @@ describe("ResultsPanel — handleRequery strips one leading clause keyword (TASK
       listPkColumns: async () => [],
     };
     const panel = new ResultsPanel({ runner, saveContext });
-    vscode.window.registerWebviewViewProvider(
-      ResultsPanel.viewId,
-      panel,
-      { webviewOptions: { retainContextWhenHidden: true } },
-    );
     panel.render(
       [
         {
@@ -1235,9 +1201,6 @@ describe("ResultsPanel — loadMore index/array desync after tab close", () => {
       isCancelled: () => false,
     } as unknown as QueryRunner;
     const panel = new ResultsPanel({ runner });
-    vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, {
-      webviewOptions: { retainContextWhenHidden: true },
-    });
     panel.render([stmtA, stmtB], "hdr");
     const fake = lastPanel.current!;
 

@@ -12,7 +12,6 @@
 //
 // @vitest-environment node
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import * as vscode from "vscode";
 
 // ---- Stub vscode BEFORE importing the SUT ---------------------------------
 
@@ -34,15 +33,11 @@ vi.mock("vscode", () => {
         reveal: () => undefined,
         dispose: () => undefined,
       }),
-      registerWebviewViewProvider: (
-        viewId: string,
-        provider: { resolveWebviewView: (view: unknown) => unknown },
-        _options?: unknown,
-      ) => {
-        providerStore.push({ viewId, provider });
-        lastView.current = null;
-        lastPanel.current = null;
-        return { dispose: () => undefined };
+      createWebviewPanel: () => {
+        const v = new FakeWebviewView();
+        lastView.current = v;
+        lastPanel.current = v as never;
+        return v;
       },
       showErrorMessage: () => undefined,
       showInformationMessage: () => undefined,
@@ -55,19 +50,7 @@ vi.mock("vscode", () => {
     },
 
     commands: {
-      executeCommand: vi.fn(async (cmd: string, ..._rest: unknown[]) => {
-        if (cmd === "VSKit.results.focus" && providerStore.length > 0) {
-          if (lastView.current && !(lastView.current as unknown as { isDisposed?: boolean }).isDisposed) {
-            return undefined;
-          }
-          const provider = providerStore[providerStore.length - 1]!.provider;
-          const v = new FakeWebviewView();
-          (provider as { resolveWebviewView: (v: unknown) => unknown }).resolveWebviewView(v);
-          lastView.current = v;
-          lastPanel.current = v as unknown as FakeWebviewPanel;
-        }
-        return undefined;
-      }),
+      executeCommand: vi.fn(async (_cmd: string, ..._rest: unknown[]) => undefined),
     },
 
     workspace: { getConfiguration: () => ({ get: () => undefined, update: () => Promise.resolve() }), onDidChangeConfiguration: () => ({ dispose: () => undefined }) },
@@ -108,13 +91,14 @@ class FakeWebviewView {
     return { dispose: () => undefined };
   }
   fireDidDispose() { for (const h of this.didDisposeHandlers) h(); }
-  dispose() {}
+  isDisposed = false;
+  reveal(_col?: unknown) {}
+  dispose() {
+    this.isDisposed = true;
+    this.fireDidDispose();
+  }
 }
 
-const providerStore: Array<{
-  viewId: string;
-  provider: { resolveWebviewView: (view: unknown) => unknown };
-}> = [];
 const lastView: { current: FakeWebviewView | null } = { current: null };
 const lastPanel: { current: FakeWebviewView | null } = { current: null };
 
@@ -135,7 +119,6 @@ function makeResults(n: number): StatementResult[] {
  *  state + postMessage calls. */
 async function makePanel(initial: StatementResult[]): Promise<ResultsPanel> {
   const panel = new ResultsPanel({} as any, "below");
-  vscode.window.registerWebviewViewProvider(ResultsPanel.viewId, panel, { webviewOptions: { retainContextWhenHidden: true } });
   // Pre-seed state via the public render() path so lastResults is populated.
   // render() also calls postMessage — capture the postMessage spy first.
   const postSpy = vi.spyOn(panel as any, "postMessage").mockImplementation(() => undefined);

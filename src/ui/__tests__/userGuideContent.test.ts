@@ -48,8 +48,9 @@ describe("VSKit user guide", () => {
     expect(content).not.toContain("moveEditorToBelowGroup");
   });
 
-  it("#4c guide documents the fixed bottom-panel placement", () => {
-    expect(/Results[\s\S]{0,400}?Terminal|Terminal[\s\S]{0,400}?Results/i.test(content)).toBe(true);
+  it("#4c guide documents the editor-tab placement (no bottom panel)", () => {
+    expect(/Results[\s\S]{0,400}?vùng editor/i.test(content)).toBe(true);
+    expect(content).not.toContain("cạnh tab Terminal");
   });
 
   it("#5 explains how to open the guide (book icon)", () => {

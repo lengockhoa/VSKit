@@ -34,13 +34,13 @@ Download the `vskit-<version>.vsix` asset from the
 macOS / Linux:
 
 ```bash
-code --install-extension ~/Downloads/vskit-1.55.19.vsix
+code --install-extension ~/Downloads/vskit-1.55.20.vsix
 ```
 
 Windows (PowerShell):
 
 ```powershell
-code --install-extension "$HOME\Downloads\vskit-1.55.19.vsix"
+code --install-extension "$HOME\Downloads\vskit-1.55.20.vsix"
 ```
 
 GUI: **Extensions view** (`Cmd+Shift+X` / `Ctrl+Shift+X`) → **…** menu → **Install from VSIX…** → pick the
@@ -74,7 +74,7 @@ VSKit runs as `lengockhoa.vskit` with separate VS Code `globalState`, `workspace
 | 2    | Click the `+` icon at the top corner of the panel → **VSKit: Add Connection** → pick a driver (postgres / mysql / mssql / bigquery). For PostgreSQL / MySQL / SQL Server, enter the host, port, user, and password; for BigQuery, enter the billing project (and optional location / dataset project) and use Application Default Credentials. Save the connection. |
 | 3    | Open a `.sql` file, select the connection to use (click the connection name in the status bar or run `VSKit: Select Active Connection` in the Command Palette). |
 | 4    | Place the cursor / highlight a SQL statement → press **Cmd+Enter** (macOS) / **Ctrl+Enter** (Win/Linux). |
-| 5    | Results appear in the **VSKit Results** panel just below the editor. |
+| 5    | Results open as an editor tab (like a new file) in the active editor group; browsing a table names the tab after that table. |
 
 ### Other ways to run a query
 
@@ -114,12 +114,12 @@ Full user guide (Vietnamese): `docs/vskit-user-guide.md`. Covers connection setu
   - **Tree filter**: filter button on the **VSKit** panel title bar → type to filter schemas/tables/views/routines/columns by name (case-insensitive); ✕ button appears while filtering to clear it.
 - **Refresh metadata**: the refresh button on the **VSKit** panel title bar (runs `VSKit: Refresh Schema`) reloads the schema cache from the server — use after you create/delete a table outside VS Code and don't want to make a new connection.
 
-- **Results grid (AG Grid Community)**: view results in the **VSKit Results** panel — theme follows VS Code (dark/light); sort; **Excel-style set filter per column** (open a column's filter menu → distinct-value checkbox list with quick search above, `(Select All)` / `(Blanks)` helpers; large datasets render through AG Grid Set Filter native) + quick search; multi-row selection + copy (Ctrl+C); row count in the footer.
+- **Results grid (AG Grid Community)**: view results in the **VSKit Results** editor tab — theme follows VS Code (dark/light); sort; **Excel-style set filter per column** (open a column's filter menu → distinct-value checkbox list with quick search above, `(Select All)` / `(Blanks)` helpers; large datasets render through AG Grid Set Filter native) + quick search; multi-row selection + copy (Ctrl+C); row count in the footer.
 - **Grid edit mode (1.4.0)**: edit cells directly in the grid, **paste from Excel (TSV)** into the selection (auto-trim excess cells), Add/Delete Row, Undo, toggle CSV raw view; **Cmd/Ctrl+Enter commits once** (batch) — UPDATE by PK (PostgreSQL falls back to `ctid` with a warning when no PK; MySQL/MSSQL refuse without PK + banner), SQL errors surface as a banner and keep the edit for retry.
 - **Export toolbar (1.4.0)**: TSV / CSV / XML / JSON / SQL Inserts / SQL Insert Multirow / SQL Updates / Where Clause — SQL mode follows the dialect; **Header checkbox** (TSV/CSV/XML/JSON); **To Clipboard** or **Export to file**.
 - **WHERE/ORDER BY bar (1.4.0)**: set a WHERE / ORDER BY clause then **Re-Run** — wraps the original query as a subquery, resets the grid and runs load-more on the new cursor.
 - **Run .sh (1.4.0)**: open a `.sh` file → the **Run** button on the editor title sends the full file content into the Integrated Terminal (like pasting the whole file into a shell).
-- **Toolbar icons (1.5.0)**: the **VSKit** panel title bar (refresh / filter) and the **VSKit Results** panel title bar (copy / quick search / export / re-run) fit in a single icon-only row — saves horizontal space in the webview, labels hidden when wide enough.
+- **Toolbar icons (1.5.0)**: the **VSKit** panel title bar (refresh / filter) and the **VSKit Results** tab toolbar (copy / quick search / export / re-run) fit in a single icon-only row — saves horizontal space in the webview, labels hidden when wide enough.
 - **Destructive statement guard (1.5.0)**: before submitting, VSKit scans the statement — `DELETE with WHERE` → standard confirmation modal; `DELETE without WHERE` / `TRUNCATE` / `DROP` / `UPDATE without WHERE` → a red "EXTREMELY DANGEROUS" modal shows the FULL statement and the user MUST click **Run anyway (dangerous)**; Cancel aborts the whole batch. Setting `VSKit.confirmDestructive` (default `true`) disables the guard when needed.
 - **Read-only connections (1.20.0)**: tick **Read-only** in the connection form — every `runQuery` on that connection is guarded client-side before any network I/O: INSERT/UPDATE/DELETE/MERGE/TRUNCATE/DROP/ALTER/CREATE/GRANT/REVOKE/COMMENT/LOCK throw immediately with the offending statement list. SELECT/SHOW/EXPLAIN/clean WITH pass through untouched.
 - **SSH tunnels (1.20.0)**: fill in bastion host/port/user/identity file in the connection form — the extension spawns a local `ssh -N -T` forward (`-L 127.0.0.1:<local>:127.0.0.1:<port>`) and connects through `127.0.0.1`; the tunnel is validated (no shell), started lazily on first use, and stopped when the connection is edited, deleted, or the extension reloads.
@@ -137,7 +137,7 @@ Full user guide (Vietnamese): `docs/vskit-user-guide.md`. Covers connection setu
   - **Copy Create Query**: introspect a table then re-emit `CREATE TABLE` (same generator as the form) — copy to clipboard.
   - **Generate Sample Data…**: insert N rows of `INSERT … VALUES` per column type (int/varchar/date/uuid/json) — opens in an untitled SQL tab so you can review/edit before running.
   - **Analyze / Vacuum**: send `ANALYZE` / `VACUUM` (PostgreSQL-only) to refresh planner stats / clean up dead tuples; the button is hidden for MySQL/MSSQL.
-- **SQL Console (1.7.0)**: run `VSKit: Open Console` from the Command Palette — a DataGrip-style scratchpad panel for ad-hoc SQL that can be closed when done. Run (button, Cmd/Ctrl+Enter, or right-click) sends the entire buffer through the exact same editor pipeline (danger-confirm → keyword qualify) and results show in the existing **VSKit Results** panel; right-click → **Save as SQL file** (or Save button) writes the buffer to a `.sql` file with a suggested name like `console_YYYYMMDD_HHMMSS.sql`. Closing/reopening the console always starts empty — keep content with Save/Copy.
+- **SQL Console (1.7.0)**: run `VSKit: Open Console` from the Command Palette — a DataGrip-style scratchpad panel for ad-hoc SQL that can be closed when done. Run (button, Cmd/Ctrl+Enter, or right-click) sends the entire buffer through the exact same editor pipeline (danger-confirm → keyword qualify) and results show in the existing **VSKit Results** editor tab; right-click → **Save as SQL file** (or Save button) writes the buffer to a `.sql` file with a suggested name like `console_YYYYMMDD_HHMMSS.sql`. Closing/reopening the console always starts empty — keep content with Save/Copy.
 - **AI Settings (1.5.x)**: run `VSKit: Open AI Settings…` from the Command Palette to open a form configuring an OpenAI-compatible backend (baseUrl, method `responses`/`chat/completions`, timeout, maxSteps, model id for 2 roles `work` (vision) + `smart`, apiKey). The **Test** button smoke-fires a small completion to verify the endpoint is actually alive before the agent uses it.
 - **AI Chat & DB tools (1.5.x)**: chat panel `VSKit: AI Chat` from the Command Palette — multi-turn with an agent loop. Base tools: `list_tables`, `describe_table`, `run_sql`, `export_structure` (PostgreSQL); policy-gated tools add row samples/counts, read-only query helpers, analysis, and `plan_change` (see [AI](#ai)). All database tools are exposed only for an active PostgreSQL connection. **Read-only promise**: the `run_sql` tool only accepts `SELECT` / `SHOW` / `EXPLAIN` / `WITH … SELECT` (clean CTEs). Any `INSERT` / `UPDATE` / `DELETE` / `DROP` / `TRUNCATE` / `MERGE` / `INTO` / writable CTE is rejected by the tool on the spot with a specific reason — `adapter.runQuery` never sees DML/DDL. Multi-statement input is also rejected. When `VSKit: Open AI Settings…` hasn't been run yet, the `VSKit: AI Chat` command shows an info "Configure AI settings first" and opens the settings form for you.
 
@@ -247,11 +247,11 @@ Build and package:
 ```bash
 bash scripts/build.sh
 # Artifact naming convention: `dist/vskit-<version>.vsix`.
-# Current structure-export package (1.55.19): `dist/vskit-1.55.19.vsix`.
+# Current results-editor-tab package (1.55.20): `dist/vskit-1.55.20.vsix`.
 ```
 
 VSIX packaging supports local testing and GitHub release distribution. The current
-artifact is `dist/vskit-1.55.19.vsix` (GitHub release `v1.55.19`). Marketplace publication remains paused.
+artifact is `dist/vskit-1.55.20.vsix` (GitHub release `v1.55.20`). Marketplace publication remains paused.
 
 See `docs/RELEASE.md` for package verification, release steps, and current limitations.
 ---

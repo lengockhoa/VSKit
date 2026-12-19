@@ -121,7 +121,7 @@ export interface ResultsPanelOptions {
   onPickSchema?: () => void;
   /**
    * ACTIVE-SCHEMA chip — initial state seed. Called once when the
-   * webview view resolves so the chip shows the right label before
+   * webview reports `ready` so the chip shows the right label before
    * any user interaction. extension.ts wires this to
    * `mgr.getActiveSchema(mgr.getActive()?.id)` + the active id. Optional
    * so unit tests keep compiling — without it the chip shows the
@@ -134,18 +134,15 @@ export interface ResultsPanelOptions {
   };
 }
 
-/** TASK-RP-001 — ResultsPanel is a `WebviewViewProvider` whose view lives
- *  in the bottom panel container (next to Terminal). The extension registers
- *  it via `vscode.window.registerWebviewViewProvider(ResultsPanel.viewId,
- *  panel, ...)`; show() simply asks VS Code to focus that view via the
- *  built-in `<viewId>.focus` command. The view may resolve later than the
- *  first `render()` — the existing `ready` handshake solves the buffering:
- *  no postMessage happens until `this.view !== null`, and the webview's
- *  `ready` message triggers the full-state post. */
-export class ResultsPanel implements vscode.WebviewViewProvider {
-  /** Stable view id — matches the webview view contribution in package.json.
-   *  Kept as the legacy viewType string so the `webview/VSKit.results/context`
-   *  Help-Grid menu wiring is preserved. */
+/** Results open in the EDITOR AREA as a normal tab (like a new file), not
+ *  in the bottom panel: browsing a table or running SQL creates/reveals one
+ *  `VSKit.results` webview panel in the active editor group. The panel is
+ *  reused across runs; closing the tab disposes it and the next render
+ *  creates a fresh one. The webview's `ready` handshake still delivers the
+ *  full state, so a render() racing the HTML load is never lost. */
+export class ResultsPanel {
+  /** Stable webview viewType — also keys the `webview/VSKit.results/context`
+   *  Help-Grid menu contribution in package.json. */
   public static readonly viewId = "VSKit.results";
   private readonly runner: QueryRunner;
   private readonly saveContext: SaveContext | null;
@@ -158,10 +155,9 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
   private readonly initialActiveSchema:
     | (() => { schema: string | undefined; connectionId: string | undefined })
     | undefined;
-  /** TASK-RP-001 — the live webview view, null until VS Code resolves it
-   *  via `resolveWebviewView`. Replaces the old `this.panel` (WebviewPanel)
-   *  from the editor-area shell. */
-  private view: vscode.WebviewView | null = null;
+  /** The live editor-area webview panel; null until the first show() and
+   *  again after the user closes the tab. */
+  private panel: vscode.WebviewPanel | null = null;
   private disposables: vscode.Disposable[] = [];
   private header: string = "";
   /** TASK-007 — table identity extracted from a browse header
@@ -198,10 +194,10 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
    *  continuation captures the epoch before its first await and re-checks
    *  after EVERY await, before any postMessage / setBusy / toast, returning
    *  silently when stale. Without this, a deferred completion that settles
-   *  after dispose()+resolveWebviewView() would post the OLD results into
-   *  the RE-CREATED view (this.view is non-null again) and clear the new
-   *  session's busy state — postMessage's `if (!this.view) return` guard
-   *  does not cover the re-created view. Distinct from requerySeq
+   *  after dispose()+show() would post the OLD results into
+   *  the RE-CREATED panel (this.panel is non-null again) and clear the new
+   *  session's busy state — postMessage's `if (!this.panel) return` guard
+   *  does not cover the re-created panel. Distinct from requerySeq
    *  (per-requery ordering) and statementGeneration (per-statement-set
    *  identity): the epoch is per-PANEL-LIFETIME and checked ADDITIONALLY
    *  to both. */
@@ -251,67 +247,55 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
   }
 
   /**
-   * TASK-RP-001 — focus the bottom-panel webview view via VS Code's
-   * `<viewId>.focus` command. The view itself may resolve later than the
-   * first call (lazy resolution is the whole point of the bottom-panel
-   * container); the `ready` handshake in `handleMessage` flushes any
-   * buffered `lastResults` into the webview as soon as it comes up.
-   *
-   * NEVER calls `vscode.window.createWebviewPanel` — the legacy
-   * editor-area shell is gone (TASK-AI-001 / TASK-UX1-006 placement
-   * code paths, plus their `moveEditorToBelowGroup`/`AboveGroup`
-   * commands, were deleted alongside).
+   * Show results as an editor tab (like opening a new file). Reuses the live
+   * panel — reveal() without a column keeps the group the user dragged it
+   * to — otherwise creates it in the active editor group.
    */
   show(): void {
-    void vscode.commands.executeCommand("VSKit.results.focus");
+    if (this.panel) {
+      this.panel.reveal();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      ResultsPanel.viewId,
+      this.tabTitle(),
+      vscode.ViewColumn.Active,
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.extensionUri(), "dist")],
+      },
+    );
+    this.attach(panel);
+  }
+
+  /** Tab title: the browsed table name, else the generic results title. */
+  private tabTitle(): string {
+    return this.browseLabel ?? this.title;
   }
 
   /**
-   * TASK-RP-001 — VS Code calls this to materialize the webview view into
-   * a `WebviewView`. Wire options + html, hook the message + onDidDispose
-   * listeners, and stash the view so subsequent `postMessage` calls find
-   * it. The host's `ready` handshake (handled in `handleMessage`) is what
-   * triggers the initial state post — we do NOT eagerly post here, so a
-   * `render()` that ran BEFORE resolve is delivered correctly the moment
-   * the webview JS reports `ready`.
+   * Wire html + message/dispose listeners onto a freshly created panel and
+   * stash it so later postMessage calls find it. The webview's `ready`
+   * message (handled in handleMessage) triggers the full-state post.
    */
-  resolveWebviewView(
-    view: vscode.WebviewView,
-    _context: vscode.WebviewViewResolveContext,
-    _token: vscode.CancellationToken,
-  ): void {
-    this.view = view;
-    view.webview.options = {
-      enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri(), "dist")],
-    };
-    view.webview.html = this.buildHtml(view.webview);
-
-    // ACTIVE-SCHEMA chip — seed the chip label with whatever is
-    // currently pinned. Runs AFTER `view` is set so the postMessage
-    // lands. The fan-out subscriber keeps it in sync afterwards.
-    if (this.initialActiveSchema) {
-      const seed = this.initialActiveSchema();
-      this.postMessage({
-        type: "schemaChanged",
-        schema: seed.schema,
-        connectionId: seed.connectionId,
-      });
-    }
+  private attach(panel: vscode.WebviewPanel): void {
+    this.panel = panel;
+    panel.webview.html = this.buildHtml(panel.webview);
 
     // Listen messages từ webview.
     this.disposables.push(
-      view.webview.onDidReceiveMessage((msg) => this.handleMessage(msg)),
+      panel.webview.onDidReceiveMessage((msg) => this.handleMessage(msg)),
     );
     this.disposables.push(
-      view.onDidDispose(() => {
+      panel.onDidDispose(() => {
         // TASK-ARP02-002 — the webview session ended: in-flight deferred
-        // continuations must never write to a LATER view session.
+        // continuations must never write to a LATER panel session.
         this.sessionEpoch += 1;
         // Closing the webview is a connection lifecycle boundary for its
         // manual transaction. Do not leave an open transaction behind.
         void this.rollbackOpenTransaction();
-        this.view = null;
+        this.panel = null;
         for (const d of this.disposables) d.dispose();
         this.disposables = [];
       }),
@@ -408,7 +392,8 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
       : results;
     void this.refreshColumnTypes(metadataResults);
     this.show();
-    if (this.view) {
+    if (this.panel) {
+      this.panel.title = this.tabTitle();
       this.postMessage({
         type: "state",
         header,
@@ -423,7 +408,7 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
    */
   setBusy(busy: boolean): void {
     this.busy = busy;
-    if (this.view) {
+    if (this.panel) {
       this.postMessage({ type: "busy", busy });
     }
   }
@@ -440,13 +425,9 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
     // Fire-and-forget because VS Code's Disposable contract is synchronous;
     // the adapter call is still attempted before connection teardown.
     void this.rollbackOpenTransaction();
-    // In production, WebviewView itself has no `dispose()` method — VS Code
-    // tears the view down via the bottom-panel container and `onDidDispose`
-    // fires. In tests, a fake view may expose `dispose()` as a hook so the
-    // recreate-after-dispose flow can simulate the host-side teardown.
-    const v = this.view as { dispose?: () => void } | null;
-    this.view = null;
-    if (v && typeof v.dispose === "function") v.dispose();
+    const p = this.panel;
+    this.panel = null;
+    if (p) p.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
   }
@@ -455,7 +436,7 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
    * Visible? (cho testing).
    */
   isVisible(): boolean {
-    return this.view !== null && this.view.visible;
+    return this.panel !== null && this.panel.visible;
   }
 
   // ---- Private -------------------------------------------------------------
@@ -483,7 +464,7 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
   }
 
   private postMessage(msg: HostMessage): void {
-    if (!this.view) return;
+    if (!this.panel) return;
     // IMPORTANT #5 (fix round 1): sanitize rows trước khi postMessage.
     // webview.postMessage dùng structured clone — THROWs trên BigInt.
     let payload: HostMessage = msg;
@@ -502,7 +483,7 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
     }
     // Catch rejection (BigInt slip-through, internal errors) — surface to user.
     try {
-      const p = this.view.webview.postMessage(payload) as unknown;
+      const p = this.panel.webview.postMessage(payload) as unknown;
       if (p && typeof (p as { then?: unknown }).then === "function") {
         (p as Thenable<unknown>).then(
           undefined,
@@ -636,7 +617,7 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
       gen === this.statementGeneration &&
       !this.isStaleSession(epoch) &&
       this.columnTypesByStatement.size > 0 &&
-      this.view
+      this.panel
     ) {
       // Fresh declared types arrived — re-post so the live grid upgrades.
       this.postMessage({
@@ -1109,6 +1090,13 @@ export class ResultsPanel implements vscode.WebviewViewProvider {
           busy: this.busy,
         });
         this.postTransactionStatus();
+        // ACTIVE-SCHEMA chip — seed on `ready`, not at panel creation: a
+        // message posted before the webview script registers its listener
+        // is dropped, leaving the chip on its "default" placeholder.
+        if (this.initialActiveSchema) {
+          const seed = this.initialActiveSchema();
+          this.postActiveSchema(seed.schema, seed.connectionId);
+        }
         break;
       // ACTIVE-SCHEMA chip — results toolbar schema chip click.
       // The host has no per-panel "open QuickPick" affordance (it lives

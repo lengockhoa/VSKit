@@ -71,14 +71,6 @@ const state = {
     selection: { isEmpty: boolean; active: unknown; start: unknown; end: unknown };
     insertSnippet: (s: unknown) => Promise<void>;
   },
-  // TASK-RP-001 — registered WebviewViewProviders (ResultsPanel etc.).
-  // The console panel stays on createWebviewPanel; only the bottom-panel
-  // results view went through the WebviewViewProvider route.
-  registeredWebviewViewProviders: [] as Array<{
-    viewId: string;
-    options?: unknown;
-    provider: { resolveWebviewView: (view: unknown) => unknown };
-  }>,
   // Terminal stubs (cho TASK-505 runScript tests).
   createdTerminals: [] as Array<{
     name: string;
@@ -155,19 +147,8 @@ vi.mock("vscode", () => {
         state.createdWebviewPanels.push(panel);
         return panel;
       }),
-      // TASK-RP-001 — capture the registered ResultsPanel provider so tests
-      // can drive `resolveWebviewView(new WebviewView())` to simulate the
-      // bottom panel resolving a view.
-      registerWebviewViewProvider: vi.fn(
-        (
-          viewId: string,
-          provider: { resolveWebviewView: (view: unknown) => unknown },
-          options?: unknown,
-        ) => {
-          state.registeredWebviewViewProviders.push({ viewId, options, provider });
-          return { dispose: vi.fn() };
-        },
-      ),
+      // NOTE: no `registerWebviewViewProvider` — results open as an editor
+      // tab via createWebviewPanel; a call to the missing API would throw.
       createTerminal: vi.fn((options: { name?: string } = {}) => {
         // Terminal mới sinh ra còn sống (exitStatus = undefined), đúng contract VS Code API.
         // Test muốn simulate "đã chết" thì set `term.exitStatus = { code: 0 }` sau khi tạo.
@@ -504,10 +485,12 @@ describe("extension.activate — wiring smoke", () => {
       type?: string;
     }>;
     for (const view of views) {
-      const registered = view.type === "webview"
-        ? state.registeredWebviewViewProviders.some(({ viewId }) => viewId === view.id)
-        : state.createdTreeViews.some(({ id }) => id === view.id);
-      expect(registered, `unregistered view ${view.id}`).toBe(true);
+      // Results are an editor tab now: every contributed view is a tree view.
+      expect(view.type, `unexpected webview view ${view.id}`).not.toBe("webview");
+      expect(
+        state.createdTreeViews.some(({ id }) => id === view.id),
+        `unregistered view ${view.id}`,
+      ).toBe(true);
     }
 
     const settings = pkgJson.contributes.configuration.properties as Record<string, unknown>;

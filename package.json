@@ -2,7 +2,7 @@
   "name": "vskit",
   "displayName": "VSKit — Run SQL from VS Code",
   "description": "Run SQL against PostgreSQL, MySQL/MariaDB and SQL Server directly from VS Code. Cmd+Enter (macOS) / Ctrl+Enter (Win/Linux) executes the selected statement.",
-  "version": "1.55.19",
+  "version": "1.55.20",
   "publisher": "lengockhoa",
   "engines": {
     "vscode": "^1.75.0"
@@ -81,8 +81,7 @@
     "onCommand:VSKit.diagnostics.clear",
     "onCommand:VSKit.generateViewDdl",
     "onCommand:VSKit.generateFunctionDdl",
-    "onCommand:VSKit.openSettings",
-    "onView:VSKit.results"
+    "onCommand:VSKit.openSettings"
   ],
   "contributes": {
     "commands": [
@@ -714,13 +713,6 @@
           "id": "VSKit.adminTree",
           "name": "Admin (Roles / Sessions / Locks)"
         }
-      ],
-      "VSKit-results": [
-        {
-          "type": "webview",
-          "id": "VSKit.results",
-          "name": "Results"
-        }
       ]
     },
     "viewsContainers": {
@@ -728,13 +720,6 @@
         {
           "id": "VSKit",
           "title": "VSKit",
-          "icon": "media/icon.png"
-        }
-      ],
-      "panel": [
-        {
-          "id": "VSKit-results",
-          "title": "VSKit Results",
           "icon": "media/icon.png"
         }
       ]
