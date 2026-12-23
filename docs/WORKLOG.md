@@ -2,6 +2,13 @@
 
 Track session-level execution details.
 
+## 2026-12-24 — Grid copy follows format + Cmd/Ctrl+N, v1.55.21
+
+- Cmd/Ctrl+C in the results grid now goes through `serializeExport` with the toolbar format + Header checkbox (was hardcoded TSV). Clicking the format select no longer clears the cell range, and Cmd/Ctrl+C works while focus is on it. Text inputs in the grid keep native copy.
+- `VSKit.addResultRow` (Ctrl/Cmd+N, scoped by `activeWebviewPanelId == 'VSKit.results'`) posts `addRow`; the webview clicks the Add Row button.
+- Export/copy SQL quoting uses `resolveSqlDialect()` (typed dialect first). Known limit: `sql-updates` has no PK metadata in the webview, so it emits only `-- row N skipped`.
+- `bash scripts/build.sh` green: 4,809 passed / 4 skipped. VSIX 2,288,877 bytes, SHA-256 `62664fa6591bb109e097c6add454a822b1d0e0fe26b92fdeda894603ed40ab28`.
+
 ## 2026-12-19 — Results as an editor tab, v1.55.20
 
 - Owner request: VSKit Results should open "như tạo file mới" — selecting a table or running SQL brings results to the editor work area. ResultsPanel switched from a bottom-panel `WebviewViewProvider` (cycle RP, v1.51.7) back to one reused `createWebviewPanel("VSKit.results", …, ViewColumn.Active)` editor tab; tab title = browsed table. Removed the `VSKit-results` panel container/view and `onView:VSKit.results` activation; `webview/VSKit.results/context` menu kept.

@@ -59,6 +59,11 @@ export interface ClipboardTextMessage {
   text: string;
 }
 
+/** Ctrl/Cmd+N in the results tab — same effect as the Add Row button. */
+export interface AddRowMessage {
+  type: "addRow";
+}
+
 export type HostMessage =
   | InitMessage
   | StateMessage
@@ -67,7 +72,8 @@ export type HostMessage =
   | TransactionStatusMessage
   | DistinctValuesMessage
   | SchemaChangedMessage
-  | ClipboardTextMessage;
+  | ClipboardTextMessage
+  | AddRowMessage;
 
 /** ACTIVE-SCHEMA chip — host → webview. Posted whenever the active
  *  connection's pinned schema changes (either via the existing

@@ -13,12 +13,12 @@ bash scripts/build.sh
 For the current package version, install with:
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.55.20.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.55.21.vsix"
 ```
 
 To install on another machine, copy the `.vsix` file there, open VS Code's Command Palette, run `Extensions: Install from VSIX...`, and select the file. Reload VS Code if prompted.
 
-The current package is `1.55.20` (results open as an editor tab like a new file instead of the bottom panel); Marketplace publication remains paused.
+The current package is `1.55.21` (Cmd/Ctrl+C copies cells in the selected format; Cmd/Ctrl+N adds a row); Marketplace publication remains paused.
 
 ### Diagnostics cho nút commit-message
 
@@ -120,6 +120,8 @@ BigQuery path: vẫn giữ hành vi cũ (`kind === undefined`).
 ### Export
 
 - CSV / JSON / TSV — copy header + rows
+- **Copy cell theo format**: chọn 1 hoặc nhiều cell (hoặc tick các dòng) rồi nhấn `Cmd+C` / `Ctrl+C` — nội dung copy theo đúng format đang chọn trên toolbar (`tsv` mặc định, `csv`, `json`, `xml`, `sql-*`). Đổi format sau khi chọn cell vẫn giữ vùng chọn; tick **Header** để kèm tên cột (tsv/csv).
+- **Thêm dòng**: nhấn `Cmd+N` / `Ctrl+N` khi đang ở tab Results — giống bấm nút **Add Row**.
 - Copy an toàn — paste vào spreadsheet hoặc JSON viewer
 
 ## AI Chat

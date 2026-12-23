@@ -2,17 +2,17 @@
 
 ## Freshness
 
-- Last meaningful update: 2026-10-27
-- Updated by: omp
+- Last meaningful update: 2026-12-24
+- Updated by: Claude Code
 - Status confidence: high
 - Stale after: 72h
 
 ## Snapshot
 
-- Focus: VSKit `1.55.19` — `VSKit: Export Structure` on a schema's **Tables** folder exports every table (table node → that table) as migration-ready PostgreSQL DDL: defaults, identity/generated columns, PK/UNIQUE/CHECK/EXCLUDE, all indexes (partial/expression/any method), FKs with actions emitted last via `ALTER TABLE … ADD CONSTRAINT`, sequences + `OWNED BY`, partitions, comments. Export All Structures and the agent `export_structure` tool share it (`src/core/ddl/pgStructure.ts` + `CatalogApi.schemaStructure` + `collectStructureSql`). Fixed `objectDdl("view")` regclass cast. Tables folder uses tree context key `category-tables` (internal node contextValue stays `category`).
-- Verification: live PG15 replay of the export into an empty DB succeeded and re-export was identical; `bash scripts/build.sh` green (4,795 passed / 4 skipped). VSIX `dist/vskit-1.55.19.vsix`, 2,288,061 bytes, SHA-256 `c1386f9d3f09e10cf98cf783e029600347b8f78351a3df0fefc5ee79b36261c1`.
-- Distribution: GitHub release `v1.55.19` carries the VSIX; Marketplace publication remains paused.
-- Owner follow-up: install `vskit-1.55.19.vsix`; right-click **Tables** → `VSKit: Export Structure`.
+- Focus: VSKit `1.55.21` — Cmd/Ctrl+C in the results grid copies the selected cells/rows in the toolbar format; Cmd/Ctrl+N in the results tab adds a row (`VSKit.addResultRow`).
+- Verification: `bash scripts/build.sh` green (4,809 passed / 4 skipped). VSIX `dist/vskit-1.55.21.vsix`, 2,288,877 bytes, SHA-256 `62664fa6591bb109e097c6add454a822b1d0e0fe26b92fdeda894603ed40ab28`.
+- Distribution: GitHub release `v1.55.21` carries the VSIX; Marketplace publication remains paused.
+- Open: `sql-updates` export/copy has no PK metadata and emits only skip comments.
 - Timeout root cause is closed with receipts: repro-before reproduced the verbatim 120000ms failure against HEAD `ee9fe3a` (`/tmp/commitgen-repro/ROOT-CAUSE.md` — unanswered ACP `session/request_permission` left the turn with no settle path); the replacement print port settles bounded on every failure path (exit / spawn error / timeout / abort), pinned by tests.
 
 ## Technical notes

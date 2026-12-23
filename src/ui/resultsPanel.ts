@@ -508,6 +508,12 @@ export class ResultsPanel {
     return this.saveContext?.getManualCommit?.() === true;
   }
 
+  /** Ctrl/Cmd+N — append a blank row, exactly like the Add Row button.
+   *  No-op while the results tab is closed. */
+  public addRow(): void {
+    this.postMessage({ type: "addRow" });
+  }
+
   /**
    * ACTIVE-SCHEMA chip — fan-out entry point. `extension.ts`'s
    * schema-subscriber calls this on every `ActiveSchemaStore.onDidChange`

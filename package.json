@@ -2,7 +2,7 @@
   "name": "vskit",
   "displayName": "VSKit — Run SQL from VS Code",
   "description": "Run SQL against PostgreSQL, MySQL/MariaDB and SQL Server directly from VS Code. Cmd+Enter (macOS) / Ctrl+Enter (Win/Linux) executes the selected statement.",
-  "version": "1.55.20",
+  "version": "1.55.21",
   "publisher": "lengockhoa",
   "engines": {
     "vscode": "^1.75.0"
@@ -350,6 +350,12 @@
         "icon": "$(notebook)"
       },
       {
+        "command": "VSKit.addResultRow",
+        "title": "VSKit: Add Result Row",
+        "category": "VSKit",
+        "icon": "$(add)"
+      },
+      {
         "command": "VSKit.openHelpGrid",
         "title": "VSKit: Open Help Grid",
         "category": "VSKit",
@@ -466,6 +472,12 @@
     ],
     "keybindings": [
       {
+        "command": "VSKit.addResultRow",
+        "key": "ctrl+n",
+        "mac": "cmd+n",
+        "when": "activeWebviewPanelId == 'VSKit.results' && !sideBarFocus && !auxiliaryBarFocus && !panelFocus"
+      },
+      {
         "command": "VSKit.runQuery",
         "key": "cmd+enter",
         "mac": "cmd+enter",
@@ -493,6 +505,12 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "VSKit.addResultRow",
+          "when": "activeWebviewPanelId == 'VSKit.results'"
+        }
+      ],
       "webview/VSKit.console/context": [
         {
           "command": "VSKit.openHelpGrid",

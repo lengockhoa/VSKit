@@ -937,6 +937,7 @@ export async function activate(
 
   // 1. VSKit.runQuery — Cmd+Enter
   disposables.push(
+    vscode.commands.registerCommand("VSKit.addResultRow", () => panel.addRow()),
     vscode.commands.registerCommand("VSKit.runQuery", () => runQueryFromEditor(mgr, runner, panel, statusBar)),
   );
 

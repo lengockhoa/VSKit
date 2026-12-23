@@ -34,13 +34,13 @@ Download the `vskit-<version>.vsix` asset from the
 macOS / Linux:
 
 ```bash
-code --install-extension ~/Downloads/vskit-1.55.20.vsix
+code --install-extension ~/Downloads/vskit-1.55.21.vsix
 ```
 
 Windows (PowerShell):
 
 ```powershell
-code --install-extension "$HOME\Downloads\vskit-1.55.20.vsix"
+code --install-extension "$HOME\Downloads\vskit-1.55.21.vsix"
 ```
 
 GUI: **Extensions view** (`Cmd+Shift+X` / `Ctrl+Shift+X`) → **…** menu → **Install from VSIX…** → pick the
@@ -114,7 +114,7 @@ Full user guide (Vietnamese): `docs/vskit-user-guide.md`. Covers connection setu
   - **Tree filter**: filter button on the **VSKit** panel title bar → type to filter schemas/tables/views/routines/columns by name (case-insensitive); ✕ button appears while filtering to clear it.
 - **Refresh metadata**: the refresh button on the **VSKit** panel title bar (runs `VSKit: Refresh Schema`) reloads the schema cache from the server — use after you create/delete a table outside VS Code and don't want to make a new connection.
 
-- **Results grid (AG Grid Community)**: view results in the **VSKit Results** editor tab — theme follows VS Code (dark/light); sort; **Excel-style set filter per column** (open a column's filter menu → distinct-value checkbox list with quick search above, `(Select All)` / `(Blanks)` helpers; large datasets render through AG Grid Set Filter native) + quick search; multi-row selection + copy (Ctrl+C); row count in the footer.
+- **Results grid (AG Grid Community)**: view results in the **VSKit Results** editor tab — theme follows VS Code (dark/light); sort; **Excel-style set filter per column** (open a column's filter menu → distinct-value checkbox list with quick search above, `(Select All)` / `(Blanks)` helpers; large datasets render through AG Grid Set Filter native) + quick search; select one or more cells (or check rows) and **Cmd/Ctrl+C copies them in the format chosen in the toolbar** (tsv / csv / json / xml / sql-*, honouring the Header checkbox); **Cmd/Ctrl+N adds a row**, same as the Add Row button; row count in the footer.
 - **Grid edit mode (1.4.0)**: edit cells directly in the grid, **paste from Excel (TSV)** into the selection (auto-trim excess cells), Add/Delete Row, Undo, toggle CSV raw view; **Cmd/Ctrl+Enter commits once** (batch) — UPDATE by PK (PostgreSQL falls back to `ctid` with a warning when no PK; MySQL/MSSQL refuse without PK + banner), SQL errors surface as a banner and keep the edit for retry.
 - **Export toolbar (1.4.0)**: TSV / CSV / XML / JSON / SQL Inserts / SQL Insert Multirow / SQL Updates / Where Clause — SQL mode follows the dialect; **Header checkbox** (TSV/CSV/XML/JSON); **To Clipboard** or **Export to file**.
 - **WHERE/ORDER BY bar (1.4.0)**: set a WHERE / ORDER BY clause then **Re-Run** — wraps the original query as a subquery, resets the grid and runs load-more on the new cursor.
@@ -247,11 +247,11 @@ Build and package:
 ```bash
 bash scripts/build.sh
 # Artifact naming convention: `dist/vskit-<version>.vsix`.
-# Current results-editor-tab package (1.55.20): `dist/vskit-1.55.20.vsix`.
+# Current grid copy-format package (1.55.21): `dist/vskit-1.55.21.vsix`.
 ```
 
 VSIX packaging supports local testing and GitHub release distribution. The current
-artifact is `dist/vskit-1.55.20.vsix` (GitHub release `v1.55.20`). Marketplace publication remains paused.
+artifact is `dist/vskit-1.55.21.vsix` (GitHub release `v1.55.21`). Marketplace publication remains paused.
 
 See `docs/RELEASE.md` for package verification, release steps, and current limitations.
 ---

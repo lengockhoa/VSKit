@@ -220,6 +220,57 @@ describeIfBundle("webview/main.ts clipboard copy shapes (TASK-CLIP-001)", () => 
     expect(copies[0].text).not.toContain("\t");
   });
 
+  // Real user order: pick cells, then pick the format (which mouses down on the
+  // <select> and moves focus there), then Ctrl/Cmd+C without going back to the grid.
+  function pickFormat(root: HTMLElement, format: string): HTMLSelectElement {
+    const select = root.querySelector<HTMLSelectElement>(".VSKit-export-format")!;
+    select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    select.value = format;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return select;
+  }
+
+  it.runIf(bundleSrc !== null).each([
+    ["tsv", '1\ta,"b"\n2\tbeta'],
+    ["csv", '1,"a,""b"""\n2,beta'],
+    ["json", '{"columns":["id","name"],"rows":[[1,"a,\\"b\\""],[2,"beta"]]}'],
+    ["sql-inserts-multirow", "INSERT INTO results (id, name) VALUES (1, 'a,\"b\"'), (2, 'beta');"],
+    ["sql-where", "WHERE (id=1 AND name='a,\"b\"') OR (id=2 AND name='beta')"],
+  ])("range copy follows the %s format picked after selecting", async (format, expected) => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, 'a,"b"'], [2, "beta"], [3, "gamma"]]);
+    await flushGrid();
+    drag(getCell(root, 0, "id"), getCell(root, 1, "name"));
+    ctrlC(pickFormat(root, format));
+    expect(copyMessages(received).map((m) => m.text)).toEqual([expected]);
+  });
+
+  itIfBundle("single cell copies as JSON from the grid, null preserved", async () => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, null], [2, "beta"]]);
+    await flushGrid();
+    pickFormat(root, "json");
+    const cell = getCell(root, 0, "name");
+    drag(cell, cell);
+    ctrlC(cell);
+    expect(copyMessages(received).map((m) => m.text)).toEqual([
+      '{"columns":["name"],"rows":[[null]]}',
+    ]);
+  });
+
+  itIfBundle("checked rows follow the format and the header checkbox", async () => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, "alpha"], [2, "beta"], [3, "gamma"]]);
+    await flushGrid();
+    pickFormat(root, "csv");
+    root.querySelector<HTMLInputElement>(".VSKit-export-header")!.click();
+    getDebug().gridApi!.forEachNode((node) => {
+      if (node.rowIndex === 1) node.setSelected(true, false, "api");
+    });
+    ctrlC(root.querySelector(".VSKit-grid-host")!);
+    expect(copyMessages(received).map((m) => m.text)).toEqual(["id,name\n2,beta"]);
+  });
+
   itIfBundle("hidden column excluded from range copy", async () => {
     const { received, root } = loadBundle();
     dispatchState([[1, "alpha"], [2, "beta"]]);
@@ -269,5 +320,31 @@ describeIfBundle("webview/main.ts clipboard copy shapes (TASK-CLIP-001)", () => 
     const copies = copyMessages(received);
     expect(copies).toHaveLength(1);
     expect(copies[0].text).toBe("alpha\nbeta\ngamma");
+  });
+
+  itIfBundle("Ctrl+C inside a text editor in the grid leaves native copy alone; a row checkbox still copies", async () => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, "alpha"], [2, "beta"]]);
+    await flushGrid();
+    const cell = getCell(root, 0, "name");
+    drag(cell, cell);
+    const input = document.createElement("input");
+    cell.appendChild(input);
+    ctrlC(input);
+    expect(copyMessages(received)).toHaveLength(0);
+    input.type = "checkbox";
+    ctrlC(input);
+    expect(copyMessages(received).map((m) => m.text)).toEqual(["alpha"]);
+  });
+
+  itIfBundle("host addRow (Ctrl/Cmd+N) appends one undoable row like the button", async () => {
+    const { root } = loadBundle();
+    dispatchState([[1, "alpha"], [2, "beta"]]);
+    await flushGrid();
+    const grid = getDebug().gridApi!;
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "addRow" } }));
+    expect(grid.getDisplayedRowCount()).toBe(3);
+    root.querySelector<HTMLButtonElement>('button[aria-label^="Undo"]')!.click();
+    expect(grid.getDisplayedRowCount()).toBe(2);
   });
 });

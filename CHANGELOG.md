@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.21] — 2026-12-24
+
+- **Cmd/Ctrl+C in the results grid copies in the selected format.** Select one cell, a range of cells, or checked rows, and the copy follows the toolbar format (tsv / csv / json / xml / sql-*) and the Header checkbox. Default stays tsv. Changing the format no longer drops the selected cells, and the shortcut works right after picking a format.
+- **Cmd/Ctrl+N adds a row** while the results tab is active, exactly like the Add Row button. Elsewhere it still opens a new file.
+- Fixed: Cmd/Ctrl+C while typing in a cell editor or filter box no longer overwrites the copied text with the selected cells.
+- Fixed: exported SQL quotes identifiers with the connection's actual dialect.
+
 ## [1.55.20] — 2026-12-19
 
 - **Results now open as an editor tab, like a new file.** Browsing a table (double-click/Enter in Schema Explorer) or running a SQL query opens the **VSKit Results** grid as a tab in the active editor group instead of the bottom panel next to Terminal. The tab is titled after the browsed table, is reused by later runs, and can be dragged to any editor group; closing it and running again opens a fresh tab. The bottom-panel `VSKit Results` container is removed.

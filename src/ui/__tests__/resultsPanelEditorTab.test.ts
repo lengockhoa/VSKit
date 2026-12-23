@@ -4,6 +4,7 @@
 // dispose handlers, and the `ready` handshake delivers the latest state.
 // Behaviour cases (state/ready/dispose/epoch) from the former bottom-panel
 // view-provider suite are kept and adapted.
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 type MessageHandler = (msg: unknown) => void;
@@ -209,6 +210,23 @@ describe("ResultsPanel — editor-tab shell", () => {
     expect((state!.results as unknown[]).length).toBe(1);
     expect(tx).toBeDefined();
     expect(tx!.open).toBe(false);
+  });
+
+  it("addRow posts to the open tab and is a no-op without one; Ctrl/Cmd+N is scoped to the results tab", () => {
+    const panel = new ResultsPanel({ runner: makeRunnerStub() });
+    panel.setExtensionUri(EXT);
+    panel.addRow();
+    expect(createdPanels).toHaveLength(0);
+    panel.show();
+    panel.addRow();
+    expect(lastPanel().webview.postMessage).toHaveBeenCalledWith({ type: "addRow" });
+
+    const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+    const binding = pkg.contributes.keybindings.find(
+      (k: { command: string }) => k.command === "VSKit.addResultRow",
+    );
+    expect(binding).toMatchObject({ key: "ctrl+n", mac: "cmd+n" });
+    expect(binding.when).toContain(`activeWebviewPanelId == '${ResultsPanel.viewId}'`);
   });
 
   // ---- Case 2 — edge: ready after render re-delivers state once ---------

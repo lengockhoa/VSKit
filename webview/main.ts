@@ -44,7 +44,6 @@ import type { GridApi } from "ag-grid-community";
 import {
   inferColumns,
   createResultsGridModel,
-  selectionToText,
   selectionRangeToText,
   normalizeCellRange,
   cellRangeSize,
@@ -111,6 +110,11 @@ interface ClipboardTextMsg {
   text: string;
 }
 
+/** Host → webview: Ctrl/Cmd+N (VSKit.addResultRow) while the tab is active. */
+interface AddRowMsg {
+  type: "addRow";
+}
+
 interface ReadClipboardMsg {
   type: "readClipboard";
 }
@@ -135,7 +139,8 @@ interface SaveResultMsg {
   rowErrors?: Array<{ rowId: number; error: string }>;
 }
 
-type HostMsg = StateMsg | BusyMsg | SaveResultMsg | TransactionStatusMsg | ClipboardTextMsg;
+type HostMsg = StateMsg | BusyMsg | SaveResultMsg | TransactionStatusMsg | ClipboardTextMsg
+  | AddRowMsg;
 
 
 interface StatementResult {
@@ -1024,7 +1029,7 @@ function buildPersistentDom(): PersistentDom {
   // Edit group
   const addRowBtn = makeIconButton(
     "",
-    "Add Row — append a blank row to the result (TASK-503 will save)",
+    "Add Row (Ctrl/Cmd+N) — append a blank row to the result",
     ICON_ADD_ROW,
     () => onAddRowClick(),
   );
@@ -1219,6 +1224,16 @@ function buildPersistentDom(): PersistentDom {
     if (!exportHeader.disabled) headerPrefNonSql = exportHeader.checked;
   });
   exportFormat.addEventListener("change", updateExportHeaderState);
+  // Picking a format moves focus out of the grid; Ctrl/Cmd+C right after must
+  // still copy the selected cells instead of doing nothing.
+  for (const control of [exportFormat, exportHeader]) {
+    control.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "c") {
+        ev.preventDefault();
+        copySelectionToHost();
+      }
+    });
+  }
   updateExportHeaderState();
   // ACTIVE-SCHEMA chip — toolbar button mirroring the status-bar /
   // AI-chat-composer / console chips. Disabled when no connection is
@@ -1341,6 +1356,8 @@ function buildPersistentDom(): PersistentDom {
     if (isFilterInput(ev.target)) return;
     const target = ev.target;
     if (target instanceof HTMLElement && target.closest(".ag-cell")) return;
+    // Choosing the copy format must not drop the cells about to be copied.
+    if (target instanceof Node && exportFormat.contains(target)) return;
     setCellRange(null);
   });
 
@@ -1385,6 +1402,12 @@ function buildPersistentDom(): PersistentDom {
   gridWrap.addEventListener(
     "keydown",
     (ev) => {
+      // Typing in a cell editor / filter box: leave the native text copy
+      // alone. Row checkboxes are inputs too, but must still copy rows.
+      const typing =
+        isFilterInput(ev.target) &&
+        (ev.target as HTMLInputElement).type !== "checkbox";
+      if (typing) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "c") {
         copySelectionToHost();
       }
@@ -4045,7 +4068,7 @@ function readExportInput():
     tableName: "results",
     selectedRows: selected,
     hiddenColumns,
-    dialect: detectDialectFromHeader(headerText),
+    dialect: resolveSqlDialect(),
   };
 }
 
@@ -4101,6 +4124,24 @@ function onExportFileClick(): void {
   }
 }
 
+/** Serialize copied cells in the toolbar's selected format (tsv by default)
+ *  and post them to the host clipboard. `columns` lines up with each row. */
+function postCellCopy(columns: string[], rows: unknown[][]): void {
+  if (!dom) return;
+  const text = serializeExport(
+    dom.exportFormat.value as ExportFormat,
+    columns,
+    rows,
+    {
+      includeHeader: dom.exportHeader.checked,
+      tableName: "results",
+      pkColumns: [],
+      dialect: resolveSqlDialect(),
+    },
+  );
+  postToHost({ type: "copy", text });
+}
+
 function copySelectionToHost(): void {
   if (!gridApi) return;
   // TASK-RANGE-001 — when the user has dragged out a cell rectangle, the
@@ -4137,25 +4178,19 @@ function copySelectionToHost(): void {
   }
   if (selected.length === 0) return;
   const visibleSpecs = currentSpecs.filter((s) => s.hidden !== true);
-  const arr = selected.map((r) => {
-    const row: unknown[] = [];
-    if (visibleSpecs.length === 0) {
-      for (const k of Object.keys(r)) {
-        if (k === "__rowId") continue;
-        row.push(r[k]);
-      }
-    } else {
-      for (const s of visibleSpecs) {
-        row.push(r[s.field]);
-      }
-    }
-    return row;
-  });
-  const text = selectionToText(arr);
-  postToHost({ type: "copy", text });
+  const cols =
+    visibleSpecs.length > 0
+      ? visibleSpecs.map((c) => ({ field: c.field, name: c.headerName }))
+      : Object.keys(selected[0])
+          .filter((k) => k !== "__rowId")
+          .map((k) => ({ field: k, name: k }));
+  postCellCopy(
+    cols.map((c) => c.name),
+    selected.map((r) => cols.map((c) => r[c.field] ?? null)),
+  );
 }
 
-/** TASK-RANGE-001 — build TSV from the live cellRange rectangle and post
+/** TASK-RANGE-001 — serialize the live cellRange rectangle and post it
  *  to the host for clipboard write. Resolves display coordinates to
  *  rowIds via gridApi.getDisplayedRowAtIndex at copy time so the result
  *  matches what the user sees on screen. Hidden columns are EXCLUDED so
@@ -4188,12 +4223,14 @@ function copyCellRangeToHost(range: CellRange): void {
     const row: unknown[] = [];
     for (const c of colsInRange) {
       const field = currentSpecs[c]?.field;
-      row.push(field ? data?.[field] : undefined);
+      row.push(field ? data?.[field] ?? null : null);
     }
     rowsOut.push(row);
   }
-  const text = selectionToText(rowsOut);
-  postToHost({ type: "copy", text });
+  postCellCopy(
+    colsInRange.map((c) => currentSpecs[c].headerName),
+    rowsOut,
+  );
 }
 
 function updateFooter(
@@ -4530,6 +4567,9 @@ window.addEventListener("message", (ev: MessageEvent) => {
     updateFooterNow();
   } else if (msg.type === "clipboardText") {
     pasteClipboardText(msg.text);
+  } else if (msg.type === "addRow") {
+    // Same path as clicking the toolbar button.
+    dom?.addRowBtn.click();
   } else if (
     (msg as { type?: string }).type === "distinctValues"
   ) {
