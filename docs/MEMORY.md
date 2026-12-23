@@ -60,7 +60,7 @@
 - Previous session completed the VSKit identity conversion and released `v1.55.7`; this follow-up shipped `v1.55.8` to GitHub. Marketplace remains paused. No VS Code install/reload or database service changes were performed.
 
 
-- [2026-09-09] Decision: Keep the SQL Console editor dependency-free by layering `webview/sqlHighlight.ts` spans under a transparent native textarea. Reason: preserves native selection, clipboard, autocomplete, draft persistence, and keyboard behavior while adding file-like syntax coloring without introducing a heavyweight editor runtime.
+- [2026-12-24] Decision: the SQL Console editor is Monaco (`monaco-editor`, devDependency, bundled by esbuild into `dist/consolePanel.js` + `dist/consoleEditorWorker.js`). Owner request; supersedes the 2026-09-09 dependency-free textarea + overlay. `webview/sqlHighlight.ts` stays for the results banner and AI chat only. Never rebuild the Console shell on a host `state`: it would drop undo, selection and focus. Host text older than the last posted `revision` is ignored.
 - [2026-09-09] Constraint: The active namespace picker is shared across status bar, Console toolbar, and SQL file editor title menu. `ConnectionManager` reads the per-connection `ActiveSchemaStore` dynamically at execution time and prepends PostgreSQL `SET search_path`; do not duplicate namespace state in webviews or rewrite user SQL.
 
 - [2026-09-17] Historical policy required Marketplace publication each cycle. Superseded on 2026-10-20; Marketplace publishing is paused. See Active Constraints.

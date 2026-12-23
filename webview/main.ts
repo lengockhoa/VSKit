@@ -354,18 +354,15 @@ let declaredColumnTypes: Record<string, string> | undefined = undefined;
  *  reset vs append vs tab-switch. */
 let lastRenderedIndex = -1;
 let lastResultStatus: StatementResult["status"] | null = null;
-/** Last column count seen for the active statement (used to detect
- *  column-set changes for the same statement, not row count — row count is
- *  handled by append delta). */
-let lastColumnCount = -1;
+/** Column names last given to the grid (JSON), used to detect column-set
+ *  changes — not row count, which append delta handles. */
+let lastColumnKey: string | null = null;
 /** SQL of the statement last fully rendered through renderGrid. A change
  *  here means a DIFFERENT statement now occupies the same tab slot (e.g.
  *  browsing table B after table A at index 0), as opposed to an in-place
  *  requery which deliberately keeps `r.sql` unchanged. Used to clear the
- *  previous table's AG Grid filter model when the two tables happen to have
- *  the same column count — otherwise `columnsChanged` stays false and a
- *  stale filter (a column that does not exist on the new table) survives
- *  and poisons the next WHERE composition. */
+ *  previous statement's AG Grid filter model and column definitions even
+ *  when both return the same column names (`columnsChanged` false). */
 let lastRenderedSql: string | null = null;
 /** AG Grid instance (one per webview lifecycle — re-used across re-renders). */
 let gridApi: GridApi | null = null;
@@ -1245,7 +1242,7 @@ function buildPersistentDom(): PersistentDom {
   schemaChip.className = "VSKit-schema-chip";
   schemaChip.setAttribute("aria-label", "Active schema");
   schemaChip.title = "Active schema — click to change. CREATE FUNCTION / unqualified SELECT run here.";
-  schemaChip.textContent = "$(symbol-namespace) default";
+  schemaChip.textContent = "Schema: default";
   schemaChip.addEventListener("click", () => {
     if (schemaChip.disabled) return;
     postToHost({ type: "pickActiveSchema" });
@@ -2290,8 +2287,10 @@ function renderGrid(): void {
     return;
   }
   if (!r.result) {
-    // Running / pending state with no result yet.
-    lastRenderedIndex = activeTab;
+    // Running / pending state with no result yet. The grid still holds
+    // whichever statement it rendered last, so lastRenderedIndex stays: when
+    // rows arrive for ANOTHER tab the grid must be rebuilt (columns, scroll
+    // handler and paging model are all bound to the old one).
     lastResultStatus = r.status;
     setCurrentStatement(null);
     return;
@@ -2452,12 +2451,16 @@ function renderGrid(): void {
   const statementReset = lastResultStatus === "running" && r.status !== "running";
   const previousRows = statementRows.get(activeTab) ?? [];
   const rowsGrew = r.result.rows.length > previousRows.length;
-  const columnsChanged = specs.length !== lastColumnCount;
+  // Names, not the count: `SELECT id …` followed by `SELECT 41 AS total` has
+  // one column both times, and cells are read by field name — keeping the old
+  // definitions would show the old header over (NULL) cells.
+  const columnKey = JSON.stringify(specs.map((s) => [s.field, s.headerName]));
+  const columnsChanged = columnKey !== lastColumnKey;
   // A different statement now occupies this tab slot (e.g. browsing table B
-  // after table A), identified by its SQL rather than its column count — an
+  // after table A), identified by its SQL rather than its columns — an
   // in-place requery preserves `r.sql`, so this is false for the very
   // requeries a filter is SUPPOSED to drive. Without this, switching between
-  // two tables of equal column count leaves `columnsChanged` false and the
+  // two tables with the same column names leaves `columnsChanged` false and the
   // filter model from the previous table survives.
   const statementChanged = lastRenderedSql !== null && lastRenderedSql !== r.sql;
 
@@ -2638,7 +2641,7 @@ function renderGrid(): void {
     });
     (gridHost as unknown as { __VSKitApi: GridApi }).__VSKitApi = gridApi;
     statementRows.set(activeTab, r.result.rows.slice());
-    lastColumnCount = specs.length;
+    lastColumnKey = columnKey;
     // Seed the high-water mark to the last server row's id. Locally-added
     // rows must always get ids ABOVE this — append-delta uses
     // `Math.max(previousRows.length, highestAllocatedId + 1)` to keep
@@ -2679,9 +2682,10 @@ function renderGrid(): void {
         filterRequeryTimer = null;
       }
     }
-    if (columnsChanged) {
+    if (columnsChanged || statementChanged) {
+      // A different statement can reuse the names with other data types.
       gridApi!.setGridOption("columnDefs", colDefs);
-      lastColumnCount = specs.length;
+      lastColumnKey = columnKey;
     }
     // TASK-SCROLL-001 — `setGridOption("rowData", …)` resets the viewport
     // to the top. Wrap in preserveScrollAround so a same-row-count refresh
@@ -4593,10 +4597,8 @@ window.addEventListener("message", (ev: MessageEvent) => {
       const hasConn = sc.connectionId !== undefined;
       chip.disabled = !hasConn;
       chip.textContent = hasConn
-        ? sc.schema
-          ? `$(symbol-namespace) ${sc.schema}`
-          : "$(symbol-namespace) default"
-        : "$(symbol-namespace) no connection";
+        ? `Schema: ${sc.schema || "default"}`
+        : "No connection";
       chip.title = hasConn
         ? sc.schema
           ? `Active schema: ${sc.schema} — click to change.`

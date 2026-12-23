@@ -9,9 +9,9 @@
 
 ## Snapshot
 
-- Focus: VSKit `1.55.21` — Cmd/Ctrl+C in the results grid copies the selected cells/rows in the toolbar format; Cmd/Ctrl+N in the results tab adds a row (`VSKit.addResultRow`).
-- Verification: `bash scripts/build.sh` green (4,809 passed / 4 skipped). VSIX `dist/vskit-1.55.21.vsix`, 2,288,877 bytes, SHA-256 `62664fa6591bb109e097c6add454a822b1d0e0fe26b92fdeda894603ed40ab28`.
-- Distribution: GitHub release `v1.55.21` carries the VSIX; Marketplace publication remains paused.
+- Focus: VSKit `1.56.0` — the SQL Console editor is Monaco (`webview/console/`), with statement-aware suggestions shared with SQL files.
+- Verification: `bash scripts/build.sh` green (4,867 passed / 4 skipped). VSIX `dist/vskit-1.56.0.vsix`, 3,516,770 bytes, SHA-256 `b45342592aca4d001dc3550d3ea1bc3abc55fd3610068f012b1b1edc11892290`. Checked in real VS Code 1.146 on a pre-release build of this version.
+- Distribution: GitHub release `v1.56.0` carries the VSIX; Marketplace publication remains paused.
 - Open: `sql-updates` export/copy has no PK metadata and emits only skip comments.
 - Timeout root cause is closed with receipts: repro-before reproduced the verbatim 120000ms failure against HEAD `ee9fe3a` (`/tmp/commitgen-repro/ROOT-CAUSE.md` — unanswered ACP `session/request_permission` left the turn with no settle path); the replacement print port settles bounded on every failure path (exit / spawn error / timeout / abort), pinned by tests.
 

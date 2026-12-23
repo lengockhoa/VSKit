@@ -529,3 +529,19 @@ describe("clearDrafts wire (ARP-08)", () => {
     ).toBe(true);
   });
 });
+
+describe("isConsoleToHostMessage — editor completion and revision", () => {
+  const ask = { type: "requestCompletions", requestId: "r1", cursorOffset: 3, documentText: "SEL" };
+  it("accepts well-formed requestCompletions and rejects malformed ones", () => {
+    expect(isConsoleToHostMessage(ask)).toBe(true);
+    for (const bad of [{ requestId: 1 }, { cursorOffset: "3" }, { documentText: undefined }]) {
+      expect(isConsoleToHostMessage({ ...ask, ...bad })).toBe(false);
+    }
+  });
+  it("updateBuffer.revision is optional but must be a number", () => {
+    const update = { type: "updateBuffer", tabId: "t", buffer: "x" };
+    expect(isConsoleToHostMessage(update)).toBe(true);
+    expect(isConsoleToHostMessage({ ...update, revision: 2 })).toBe(true);
+    expect(isConsoleToHostMessage({ ...update, revision: "2" })).toBe(false);
+  });
+});

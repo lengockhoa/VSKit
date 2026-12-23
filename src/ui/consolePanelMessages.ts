@@ -38,7 +38,9 @@ export type ConsoleToHostMessage =
   | { type: "closeTab"; tabId: string }
   | { type: "switchTab"; tabId: string }
   | { type: "renameTab"; tabId: string; name: string }
-  | { type: "updateBuffer"; tabId: string; buffer: string }
+  // `revision` grows with every post; the host echoes the last one it stored
+  // in `state` so the webview can tell a stale echo from newer host text.
+  | { type: "updateBuffer"; tabId: string; buffer: string; revision?: number }
   // Cycle AIC TASK-AIC-004 — Console ghost-text autocomplete variants.
   | {
       type: "requestAutocomplete";
@@ -49,6 +51,13 @@ export type ConsoleToHostMessage =
     }
   | { type: "acceptAutocomplete"; tabId: string; requestId: string; suffix: string }
   | { type: "clearAutocomplete"; tabId: string }
+  // Schema-aware completion list (tables, columns, …) for the Console editor.
+  | {
+      type: "requestCompletions";
+      requestId: string;
+      cursorOffset: number;
+      documentText: string;
+    }
   // ARP-08 TASK-ARP08-001 — Clear all persisted drafts. Intentionally
   // type-only: the host ignores any extra payload, mirroring `historyList`.
   | { type: "clearDrafts" }
@@ -103,11 +112,21 @@ export function isConsoleToHostMessage(
       return typeof msg.tabId === "string";
     case "updateBuffer":
       return (
-        typeof msg.tabId === "string" && typeof msg.buffer === "string"
+        typeof msg.tabId === "string" &&
+        typeof msg.buffer === "string" &&
+        (msg.revision === undefined ||
+          (typeof msg.revision === "number" && Number.isFinite(msg.revision)))
       );
     case "requestAutocomplete":
       return (
         typeof msg.tabId === "string" &&
+        typeof msg.requestId === "string" &&
+        typeof msg.cursorOffset === "number" &&
+        Number.isFinite(msg.cursorOffset) &&
+        typeof msg.documentText === "string"
+      );
+    case "requestCompletions":
+      return (
         typeof msg.requestId === "string" &&
         typeof msg.cursorOffset === "number" &&
         Number.isFinite(msg.cursorOffset) &&
@@ -138,6 +157,18 @@ export interface ConsoleTabState {
   name: string;
   buffer: string;
   active: boolean;
+  /** Last `updateBuffer.revision` stored for this tab, if any. */
+  revision?: number;
+}
+
+/** One entry of the Console editor's completion list. */
+export interface ConsoleCompletionItem {
+  label: string;
+  kind: "column" | "table" | "schema" | "function" | "constant" | "keyword";
+  /** Text to insert when it differs from the label (e.g. schema-qualified). */
+  insertText?: string;
+  /** Data type or schema, shown next to the label. */
+  detail?: string;
 }
 
 export type ConsoleHostToWebviewMessage =
@@ -151,7 +182,7 @@ export type ConsoleHostToWebviewMessage =
   | { type: "explainResult"; plan: string; error?: string }
   // Cycle AIC TASK-AIC-004 — Console ghost-text.
   | { type: "autocompleteResult"; tabId: string; requestId: string; suffix: string | null }
-  | { type: "autocompleteClear"; tabId: string }
+  | { type: "completionsResult"; requestId: string; items: ConsoleCompletionItem[] }
   // ARP-08 TASK-ARP08-001 — Acknowledgement for `clearDrafts` so the webview
   // can reset its draft-memento state after the host wipes storage.
   | { type: "draftsCleared" }

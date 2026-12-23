@@ -29,7 +29,7 @@ unverified. See `docs/RELEASE.md` before choosing a distribution path.
 - `src/core/ddl/` — pure CREATE/ALTER generation + pg introspection behind the Table Designer.
 - `src/ui/resultsPanel.ts` + `webview/main.ts` — AG Grid results surface, set filters, edit/requery/export.
 - `src/ui/keysetPaging.ts` — browse-shape gate + keyset OFFSET replacement (cycle Y).
-- `src/ui/consolePanel.ts` + `webview/consolePanelMain.ts` — SQL Console scratchpad (cycle Z).
+- `src/ui/consolePanel.ts` + `webview/consolePanelMain.ts` + `webview/console/` — SQL Console (Monaco editor, bundled; worker in `dist/consoleEditorWorker.js`).
 
 ## Data Flow
 

@@ -4,6 +4,10 @@
  * Messages tab, Connection Form (shared by VSKit.connectionForm webview).
  */
 
+/* The browser's own rule loses to any class that sets `display`, which kept
+ * "hidden" panes (Console history, …) on screen. */
+[hidden] { display: none !important; }
+
 .VSKit-webview {
   font-family: var(--vscode-font-family, monospace);
   font-size: var(--vscode-font-size, 13px);
@@ -1278,9 +1282,7 @@
  * posts `pickActiveSchema`; the host fans the resulting store mutation
  * back as `schemaChanged` so every chip stays in sync. The chip sits
  * inline with the toolbar buttons (next to the export controls). The
- * textContent is plain (the `$(symbol-namespace)` glyph is rendered as
- * the literal codepoint by the browser; the host's status bar uses the
- * same format for visual consistency).
+ * label is plain text: `$(icon)` syntax only works in VS Code's own UI.
  */
 .VSKit-schema-chip {
   height: 24px;
@@ -1397,7 +1399,8 @@ button.VSKit-requery-clear:disabled {
 }
 
 /* --- TASK-002: SQL Console (DataGrip-style) -------------------------------
- * Toolbar + editor + in-webview context menu for webview/consolePanelMain.ts.
+ * Toolbar + Monaco editor frame for webview/consolePanelMain.ts (Monaco's own
+ * styles ship in dist/consolePanel.css).
  * Emitted into dist/webview.css via main.ts's existing `import "./styles.css"`
  * — TASK-003 links that asset; there is no second CSS pipeline.
  */
@@ -1455,118 +1458,13 @@ body.VSKit-console-body {
 .VSKit-console-editor-wrap {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--vscode-input-border, #454545);
   border-radius: 3px;
   background: var(--vscode-editor-background, #1e1e1e);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
-}
-.VSKit-console-syntax,
-.VSKit-console-editor {
-  position: absolute;
-  inset: 0;
-  box-sizing: border-box;
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  padding: 14px 16px 18px;
-  border: 0;
-  outline: 0;
-  overflow: auto;
-  white-space: pre;
-  overflow-wrap: normal;
-  tab-size: 2;
-  font-family: var(--vscode-editor-font-family, "SFMono-Regular", Consolas, "Liberation Mono", monospace);
-  font-size: var(--vscode-editor-font-size, 13px);
-  line-height: 1.55;
-}
-.VSKit-console-syntax {
-  pointer-events: none;
-  color: var(--vscode-editor-foreground, #d4d4d4);
-}
-.VSKit-console-editor {
-  z-index: 1;
-  resize: none;
-  background: transparent;
-  color: transparent;
-  caret-color: var(--vscode-editorCursor-foreground, #aeafad);
-  -webkit-text-fill-color: transparent;
-}
-.VSKit-console-editor::placeholder {
-  color: var(--vscode-input-placeholderForeground, #858585);
-  opacity: 1;
-  -webkit-text-fill-color: var(--vscode-input-placeholderForeground, #858585);
-}
-.VSKit-console-editor::selection {
-  background: var(--vscode-editor-selectionBackground, rgba(38, 79, 120, 0.7));
-  -webkit-text-fill-color: transparent;
-}
-.VSKit-console-editor:focus,
-.VSKit-console-editor:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder, #007fd4);
-  outline-offset: -1px;
-}
-.VSKit-console-syntax .VSKit-sql-tok-keyword {
-  color: var(--vscode-symbolIcon-keywordForeground, #569cd6);
-  font-weight: 600;
-}
-.VSKit-console-syntax .VSKit-sql-tok-string {
-  color: var(--vscode-symbolIcon-stringForeground, #ce9178);
-}
-.VSKit-console-syntax .VSKit-sql-tok-number {
-  color: var(--vscode-symbolIcon-numberForeground, #b5cea8);
-}
-.VSKit-console-syntax .VSKit-sql-tok-comment {
-  color: var(--vscode-descriptionForeground, #6a9955);
-  font-style: italic;
-}
-.VSKit-console-syntax .VSKit-sql-tok-ident {
-  color: var(--vscode-editor-foreground, #d4d4d4);
-}
-.VSKit-console-syntax .VSKit-sql-tok-punct {
-  color: var(--vscode-symbolIcon-operatorForeground, #d4d4d4);
-}
-.VSKit-console-ghost {
-  position: absolute;
-  z-index: 2;
-  pointer-events: none;
-  white-space: pre;
-  color: var(--vscode-editorGhostText-foreground, #6a9955);
-  opacity: 0.75;
-  font-family: var(--vscode-editor-font-family, "SFMono-Regular", Consolas, "Liberation Mono", monospace);
-  font-size: var(--vscode-editor-font-size, 13px);
-  line-height: 1.55;
-}
-.VSKit-console-ghost-mirror {
-  white-space: pre;
-  overflow-wrap: normal;
-  pointer-events: none;
-}
-.VSKit-console-contextmenu {
-  position: absolute;
-  z-index: 70;
-  min-width: 160px;
-  padding: 4px 0;
-  border: 1px solid var(--vscode-panel-border, #444);
-  border-radius: 3px;
-  background: var(--vscode-editorWidget-background, #252526);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-}
-.VSKit-console-context-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 4px 12px;
-  background: transparent;
-  color: var(--vscode-menu-foreground, var(--vscode-foreground, #cccccc));
-  border: none;
-  cursor: pointer;
-  font-size: 12px;
-}
-.VSKit-console-context-item:hover {
-  background: var(--vscode-menu-selectionBackground, var(--vscode-button-background, #0e639c));
-  color: var(--vscode-menu-selectionForeground, var(--vscode-button-foreground, #ffffff));
 }
 /* --- TASK-AF-004: SQL Console v2 tabs + history + plan pane ---------------- */
 .VSKit-console-tabs {

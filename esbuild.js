@@ -120,7 +120,8 @@ const schemaFormConfig = {
   minify,
   logLevel: "info",
 };
-/** TASK-002 (SQL Console): DataGrip-style console browser entry. */
+/** SQL Console browser entry. Carries Monaco: esbuild also emits its styles as
+ *  dist/consolePanel.css and its icon font next to it. */
 /** @type {import('esbuild').BuildOptions} */
 const consolePanelConfig = {
   entryPoints: ["webview/consolePanelMain.ts"],
@@ -129,8 +130,24 @@ const consolePanelConfig = {
   platform: "browser",
   format: "iife",
   target: "es2022",
+  loader: { ".ttf": "file" },
+  assetNames: "[name]",
   sourcemap: !minify,
-  minify,
+  // Always: Monaco halves in size, and with it the Console's start-up parse.
+  minify: true,
+  logLevel: "info",
+};
+/** Monaco's background worker; the Console starts it from this file. */
+/** @type {import('esbuild').BuildOptions} */
+const consoleEditorWorkerConfig = {
+  entryPoints: ["webview/console/editorWorker.ts"],
+  outfile: "dist/consoleEditorWorker.js",
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  sourcemap: false,
+  minify: true,
   logLevel: "info",
 };
 /** TASK-DBX03-004 (Schema & Data Compare): preview panel entry. */
@@ -159,7 +176,20 @@ const erPanelConfig = {
   minify,
   logLevel: "info",
 }
+/** Monaco is bundled into dist/consolePanel.js; its licence and the notices of
+ *  the code it contains have to ship with it. */
+function writeMonacoNotices() {
+  const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
+  const dir = "node_modules/monaco-editor/";
+  mkdirSync("dist", { recursive: true });
+  writeFileSync(
+    "dist/monaco-editor-NOTICES.txt",
+    [readFileSync(dir + "LICENSE", "utf8"), readFileSync(dir + "ThirdPartyNotices.txt", "utf8")].join("\n\n"),
+  );
+}
+
 async function run() {
+  writeMonacoNotices();
   if (watch) {
     const ctx1 = await esbuild.context(extensionConfig);
     const ctx2 = await esbuild.context(webviewConfig);
@@ -169,11 +199,12 @@ async function run() {
     const ctx6 = await esbuild.context(aiChatPanelConfig);
     const ctx7 = await esbuild.context(schemaFormConfig);
     const ctx8 = await esbuild.context(consolePanelConfig);
+    const ctxConsoleWorker = await esbuild.context(consoleEditorWorkerConfig);
     const ctx9 = await esbuild.context(comparePanelConfig);
     const ctx10 = await esbuild.context(erPanelConfig);
     const ctxRename = await esbuild.context(renameFormConfig);
     const ctxAiChatCss = await esbuild.context(aiChatPanelCssConfig);
-    await Promise.all([ctx1.watch(), ctx2.watch(), ctx3.watch(), ctx4.watch(), ctx5.watch(), ctx6.watch(), ctx7.watch(), ctx8.watch(), ctx9.watch(), ctx10.watch(), ctxRename.watch(), ctxAiChatCss.watch()]);
+    await Promise.all([ctx1.watch(), ctx2.watch(), ctx3.watch(), ctx4.watch(), ctx5.watch(), ctx6.watch(), ctx7.watch(), ctx8.watch(), ctxConsoleWorker.watch(), ctx9.watch(), ctx10.watch(), ctxRename.watch(), ctxAiChatCss.watch()]);
     console.log("esbuild: watching...");
   } else {
     await Promise.all([
@@ -189,6 +220,7 @@ async function run() {
       // never emitted dist/consolePanel.js and consolePanelBundle.test.ts
       // failed on every fresh clone/worktree. Align build with watch.
       esbuild.build(consolePanelConfig),
+      esbuild.build(consoleEditorWorkerConfig),
       esbuild.build(comparePanelConfig),
       esbuild.build(erPanelConfig),
       esbuild.build(renameFormConfig),

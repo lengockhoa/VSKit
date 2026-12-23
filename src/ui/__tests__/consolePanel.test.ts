@@ -200,6 +200,15 @@ describe("ConsolePanel — open (case 1)", () => {
     );
     expect(html).toContain(`script-src vscode-webview://test`);
     expect(html).toContain(`default-src 'none'`);
+    // The Monaco editor: its stylesheet comes before ours (we override it),
+    // its icon font and worker script load from the extension, and the worker
+    // itself starts from a blob.
+    expect(html.indexOf("/ext/dist/consolePanel.css")).toBeGreaterThan(0);
+    expect(html.indexOf("/ext/dist/consolePanel.css")).toBeLessThan(html.indexOf("/ext/dist/webview.css"));
+    expect(html).toContain("font-src vscode-webview://test");
+    expect(html).toContain("connect-src vscode-webview://test");
+    expect(html).toContain("worker-src blob:");
+    expect(html).toMatch(/data-editor-worker="[^"]*\/ext\/dist\/consoleEditorWorker\.js"/);
   });
 
   it("#1b idempotent reveal while live: second show() reuses the same panel", () => {
@@ -232,6 +241,17 @@ describe("ConsolePanel — run routing (case 2 host half)", () => {
 // #3/#4 — save flow: cancelled is a no-op; accepted writes exact UTF-8 bytes
 //         with the TASK-001 suggested filename and SQL-filtered dialog.
 // ============================================================================
+describe("ConsolePanel — history reaches the editor", () => {
+  it("posts the updated history right after a run, so ArrowUp can recall it", async () => {
+    const onRun = vi.fn().mockResolvedValue(undefined);
+    new ConsolePanel({ extensionUri: extUri, onRun }).show();
+    const { handler, panel } = panelHarness();
+    handler({ type: "runConsole", sql: "SELECT 1" });
+    await vi.waitFor(() =>
+      expect(panel.webview.postMessage).toHaveBeenCalledWith({ type: "historyList", items: ["SELECT 1"] }));
+  });
+});
+
 describe("ConsolePanel — saveAsSql (cases 3-4)", () => {
   const SAVE_SQL = "SELECT 1;\nSELECT 2;\n";
   const FIXED_NOW = new Date(2026, 0, 2, 3, 4, 5);
@@ -587,6 +607,49 @@ describe("ConsolePanel — AIC-004 ghost-text host seam", () => {
 // `until()` helper is NEVER used under vi.useFakeTimers (real setTimeout
 // would deadlock).
 // ============================================================================
+describe("ConsolePanel — editor completion and text revision", () => {
+  function open(onComplete?: (text: string, offset: number) => Promise<never[]>) {
+    new ConsolePanel({ extensionUri: extUri, onRun: vi.fn(), onComplete }).show();
+    const { panel, handler } = panelHarness();
+    const sent = (type: string): Array<Record<string, unknown>> =>
+      panel.webview.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === type);
+    return { handler, sent };
+  }
+  const ask = { type: "requestCompletions", requestId: "r1", cursorOffset: 7, documentText: "SELECT " };
+
+  it("answers requestCompletions with the callback's items", async () => {
+    const items = [{ label: "users", kind: "table" }] as never[];
+    const onComplete = vi.fn(async () => items);
+    const { handler, sent } = open(onComplete);
+    handler(ask);
+    await until(() => sent("completionsResult").length > 0);
+    expect(onComplete).toHaveBeenCalledWith("SELECT ", 7);
+    expect(sent("completionsResult")).toEqual([{ type: "completionsResult", requestId: "r1", items }]);
+  });
+
+  it("still answers when the lookup fails or there is none", async () => {
+    for (const onComplete of [undefined, async () => { throw new Error("db down"); }]) {
+      const { handler, sent } = open(onComplete);
+      handler(ask);
+      await until(() => sent("completionsResult").length > 0);
+      expect(sent("completionsResult")).toEqual([{ type: "completionsResult", requestId: "r1", items: [] }]);
+    }
+  });
+
+  it("echoes the text revision it holds in every state push", async () => {
+    const { handler, sent } = open();
+    handler({ type: "createTab" });
+    await until(() => sent("state").length > 0);
+    const tabId = sent("state").at(-1)!.activeTabId as string;
+    handler({ type: "updateBuffer", tabId, buffer: "select 1", revision: 7 });
+    const before = sent("state").length;
+    handler({ type: "format", tabId });
+    await until(() => sent("state").length > before);
+    const tab = (sent("state").at(-1)!.tabs as Array<{ id: string }>).find((t) => t.id === tabId);
+    expect(tab).toMatchObject({ revision: 7, buffer: expect.stringMatching(/^SELECT\s+1/) });
+  });
+});
+
 describe("ConsolePanel — draft recovery (ARP-08)", () => {
   /** Seed a memento directly with an encoded snapshot (reopen scenarios). */
   function seedDrafts(memento: FakeMemento, snapshot: {

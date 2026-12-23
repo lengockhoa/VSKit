@@ -2,6 +2,15 @@
 
 Track session-level execution details.
 
+## 2026-12-24 — SQL Console on Monaco, v1.56.0
+
+- Owner request: the SQL Console should feel like a professional editor. The textarea + highlight overlay is replaced by `monaco-editor` 0.58 (devDependency, bundled; worker, codicon font and licence notices ship in `dist/`). Code in `webview/console/`; the shell is built once and host `state` only patches tabs and text.
+- Suggestions: `SqlCompletionProvider.completeAt()` serves SQL files and the Console; `src/core/sqlTableRefs.ts` finds the tables and aliases of the current statement. Unqualified names resolve to the pinned schema first.
+- Bugs fixed on the way: the results grid kept the previous run's header and showed `NULL` when the column count matched (`webview/main.ts`); a just-run query was missing from history; the History pane was visible by default; a late host `state` could overwrite newer typing.
+- Sol review found, fixed with tests: Run with several cursors could send the whole buffer; text typed right after Clear drafts was lost; a Format reply in flight restored cleared text; the suggestion regexes were quadratic on long lines (now 512 characters).
+- Real VS Code 1.146 check (isolated profile, live PostgreSQL): keys, suggestions, find, right-click menu, theme switch, undo across tabs, worker, no CSP errors. AI ghost text was checked only in the bundle tests (no provider in that profile). Fixes from the Sol review came after it and are covered by bundle tests.
+- `bash scripts/build.sh` green: 4,867 passed / 4 skipped. VSIX 3,516,770 bytes (was 2.29 MB), SHA-256 `b45342592aca4d001dc3550d3ea1bc3abc55fd3610068f012b1b1edc11892290`.
+
 ## 2026-12-24 — Grid copy follows format + Cmd/Ctrl+N, v1.55.21
 
 - Cmd/Ctrl+C in the results grid now goes through `serializeExport` with the toolbar format + Header checkbox (was hardcoded TSV). Clicking the format select no longer clears the cell range, and Cmd/Ctrl+C works while focus is on it. Text inputs in the grid keep native copy.

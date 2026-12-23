@@ -13,12 +13,12 @@ bash scripts/build.sh
 For the current package version, install with:
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.55.21.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.56.0.vsix"
 ```
 
 To install on another machine, copy the `.vsix` file there, open VS Code's Command Palette, run `Extensions: Install from VSIX...`, and select the file. Reload VS Code if prompted.
 
-The current package is `1.55.21` (Cmd/Ctrl+C copies cells in the selected format; Cmd/Ctrl+N adds a row); Marketplace publication remains paused.
+The current package is `1.56.0` (SQL Console uses the Monaco editor); Marketplace publication remains paused.
 
 ### Diagnostics cho nút commit-message
 
@@ -81,6 +81,21 @@ Trong Console:
 - Bôi đen một đoạn SQL rồi dùng **Run Selection** để chỉ chạy đoạn đã chọn.
 - Dùng **+ Tab** để mở buffer SQL mới; mỗi connection giữ một console panel riêng.
 - **History**, **Format**, **Explain**, **Explain Analyze** và **Save** có sẵn trên toolbar.
+
+Editor của Console là Monaco (chính là editor của VS Code), tự theo theme và font editor
+đang dùng. Các phím chính:
+
+| Phím | Tác dụng |
+|------|----------|
+| `Cmd/Ctrl+Enter` | Chạy phần đang bôi đen, không bôi đen thì chạy cả buffer |
+| `Ctrl+Space` | Mở gợi ý: từ khóa, schema, bảng, cột của các bảng trong câu lệnh (hiểu cả alias) |
+| `Enter` / `Tab` khi danh sách gợi ý đang mở | Nhận gợi ý |
+| `Tab` khi có chữ mờ của AI | Nhận đoạn AI đề xuất |
+| `↑` ở đầu buffer, rồi `↓` | Gọi lại lệnh đã chạy, `↓` về lại nội dung đang gõ |
+| `Shift+Alt+F` | Format SQL |
+| `Cmd/Ctrl+F`, `Cmd/Ctrl+/` | Tìm kiếm, bật/tắt comment dòng |
+
+Chuột phải trong editor cũng có Run, Format và **Save as SQL file**.
 
 Mỗi connection có một console panel riêng (singleton) với:
 

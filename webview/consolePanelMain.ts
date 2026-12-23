@@ -1,533 +1,426 @@
-import { highlightSql } from "./sqlHighlight";
+import type { ConsoleCompletionItem } from "../src/ui/consolePanelMessages";
+import { createSqlEditor } from "./console/sqlEditor";
 
-// SQL Console v2 webview — TASK-AF-004 (cycle AF) + AIC-004 (cycle AIC).
-// Tab bar, Run / Run Selection / Explain (Analyze) / Format / Save toolbar,
-// ArrowUp/ArrowDown history recall, plan pane, context menu (TASK-002
-// regression surface preserved). AIC-004: ghost-text autocomplete overlay
-// — posts requestAutocomplete on input, renders a positioned escaped
-// overlay (no textarea mutation), accepts via Tab/right-arrow at eligible
-// caret, clears on edit / tab switch / dispose.
+// SQL Console webview — tabs, toolbar, drafts, history and plan panes around
+// a Monaco editor (webview/console/sqlEditor.ts).
+//
+// The shell is built ONCE. Every host `state` push only patches the tab strip
+// and the text of tabs that really changed: rebuilding would throw away undo
+// history, selection, scroll position and focus.
 declare const acquireVsCodeApi: undefined | (() => { postMessage: (msg: unknown) => void });
 const vscodeApi = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
 
 type Msg = Record<string, unknown>;
-interface Tab { id: string; name: string; buffer: string; active?: boolean }
+interface Tab { id: string; name: string; buffer: string; active?: boolean; revision?: number }
 const root = document.getElementById("VSKit-root") as HTMLDivElement;
 let tabs: Tab[] = [{ id: "tab-1", name: "Query 1", buffer: "", active: true }];
 let activeTabId = "tab-1";
 let history: string[] = [];
-let historyIndex = -1;
-let plan = "";
-
-// ---- ACTIVE-SCHEMA chip ---------------------------------------------------
-// Single source of truth mirrored from the host's `schemaChanged` posts
-// (driven by `ActiveSchemaStore.onDidChange` + `mgr.onDidChangeActive`).
-// `null` ⇒ no pin (server default); `connectionId === undefined` ⇒ no
-// active connection (chip disables itself).
-let activeSchema: string | null | undefined = undefined;
-let activeSchemaConnectionId: string | undefined = undefined;
-
-// ---- ARP-08 TASK-ARP08-003 draft-recovery state -----------------------------
-// Single trailing-edge debounce timer (~500ms, latest-wins) plus a per-tab
-// dirty set. `flushPending()` is the ONE flush function — shared by the
-// debounce expiry, visibilitychange→hidden, beforeunload, and the
-// switchTab/closeTab pre-post hooks — so a pending edit reaches the host
-// before any host `state` push can clobber it (the divergence fix).
-const FLUSH_DEBOUNCE_MS = 500;
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
-const dirtyByTab = new Set<string>();
-
-/** Post the active tab's buffer if dirty. Idempotent and cheap: clears the
- *  debounce timer, removes the tab from the dirty set, posts only when the
- *  tab still exists. No secret/result data ever rides on this frame. */
-function flushPending(): void {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  const tabId = activeTabId;
-  if (!dirtyByTab.has(tabId)) return;
-  dirtyByTab.delete(tabId);
-  const tab = tabs.find((t) => t.id === tabId);
-  if (!tab) return;
-  post({ type: "updateBuffer", tabId, buffer: tab.buffer });
-}
-
-/** Cancel any pending debounce WITHOUT posting (clear/reset paths). */
-function cancelPendingFlush(): void {
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-}
-
-// ---- AIC-004 ghost-text state ---------------------------------------------
-let ghostRequestSeq = 0;
-let ghostRequestIdByTab = new Map<string, string>();
-let ghostSuffixByTab = new Map<string, string>();
-let ghostVisible = false;
-let ghostEl: HTMLDivElement | null = null;
-let ghostMirror: HTMLDivElement | null = null;
 
 function post(msg: Msg): void { vscodeApi?.postMessage(msg); }
-function activeTab(): Tab { return tabs.find((t) => t.id === activeTabId) ?? tabs[0]; }
-function editor(): HTMLTextAreaElement | null { return document.getElementById("consoleSqlEditor") as HTMLTextAreaElement | null; }
-function syncSyntaxHighlight(): void {
-  const e = editor();
-  const layer = document.getElementById("consoleSyntaxHighlight");
-  if (!e || !layer) return;
-  layer.replaceChildren(highlightSql(e.value));
-  layer.scrollTop = e.scrollTop;
-  layer.scrollLeft = e.scrollLeft;
-}
-function syncBuffer(): void { const e = editor(); if (e) activeTab().buffer = e.value; }
-// ---- Context menu (TASK-002 regression surface) ----------------------------
-let contextMenu: HTMLDivElement | null = null;
-function ensureContextMenu(): HTMLDivElement {
-  if (contextMenu) return contextMenu;
-  const menu = document.createElement("div");
-  menu.className = "VSKit-console-contextmenu";
-  menu.setAttribute("role", "menu");
-  menu.hidden = true;
-  const saveItem = document.createElement("button");
-  saveItem.type = "button";
-  saveItem.className = "VSKit-console-context-item";
-  saveItem.setAttribute("role", "menuitem");
-  saveItem.textContent = "Save as SQL file";
-  saveItem.addEventListener("click", () => {
-    syncBuffer();
-    const b = activeTab().buffer;
-    if (b.trim()) post({ type: "saveConsoleAsSql", sql: b });
-    hideContextMenu();
-  });
-  menu.appendChild(saveItem);
-  root.appendChild(menu);
-  document.addEventListener("click", (ev) => {
-    if (!menu.hidden && ev.target instanceof Node && !menu.contains(ev.target)) menu.hidden = true;
-  }, true);
-  document.addEventListener("keydown", (ev: KeyboardEvent) => {
-    if (!menu.hidden && ev.key === "Escape") { menu.hidden = true; ev.stopPropagation(); }
-  }, true);
-  contextMenu = menu;
-  return menu;
-}
-function hideContextMenu(): void { if (contextMenu && !contextMenu.hidden) contextMenu.hidden = true; }
+function activeTab(): Tab { return tabs.find((t) => t.id === activeTabId) ?? tabs[0]!; }
+function byId<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
 
-// ---- Render ------------------------------------------------------------------
-function render(): void {
-  const a = activeTab();
-  root.innerHTML = `<div class="VSKit-console">
+// ---- Draft recovery ---------------------------------------------------------
+// One trailing-edge debounce timer (latest wins) plus the set of tabs whose
+// local text the host has not seen. `flushPending()` is the ONE flush: the
+// debounce, page hide/unload, and every message that makes the host answer
+// with a `state` (switch/close/create tab, format) go through it first, so a
+// pending edit always reaches the host before the host's text comes back.
+const FLUSH_DEBOUNCE_MS = 500;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+const dirtyTabs = new Set<string>();
+/** Revision of the last text posted per tab. The host echoes the revision it
+ *  holds, so a `state` that left the host before our latest text arrived is
+ *  recognised as stale instead of overwriting newer typing. */
+let revision = 0;
+const sentRevision = new Map<string, number>();
+/** Clear drafts was clicked and the host's fresh tab is not here yet. */
+let clearing = false;
+/** The user typed after the last host `state`. */
+let editedSinceState = false;
+
+function cancelPendingFlush(): void {
+  if (flushTimer !== null) clearTimeout(flushTimer);
+  flushTimer = null;
+}
+
+function flushPending(): void {
+  cancelPendingFlush();
+  for (const tabId of dirtyTabs) {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) continue;
+    revision += 1;
+    sentRevision.set(tabId, revision);
+    post({ type: "updateBuffer", tabId, buffer: tab.buffer, revision });
+  }
+  dirtyTabs.clear();
+}
+
+function onEdit(tabId: string, text: string): void {
+  const tab = tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  tab.buffer = text;
+  editedSinceState = true;
+  if (!recalling) resetHistoryWalk();
+  dirtyTabs.add(tabId);
+  cancelPendingFlush();
+  flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
+}
+
+// ---- History recall ---------------------------------------------------------
+/** -1 = not walking the history; otherwise the index currently shown. */
+let historyIndex = -1;
+/** What the user had typed before recalling; ArrowDown walks back to it. */
+let textBeforeRecall = "";
+let recalling = false;
+
+function resetHistoryWalk(): void {
+  historyIndex = -1;
+  syncHistoryState();
+}
+function syncHistoryState(): void {
+  editor.setHistoryState({ canRecall: history.length > 0, browsing: historyIndex >= 0 });
+}
+function onRecall(direction: "older" | "newer"): void {
+  if (history.length === 0) return;
+  if (historyIndex < 0) {
+    if (direction === "newer") return;
+    textBeforeRecall = editor.getText();
+  }
+  historyIndex = direction === "older" ? (historyIndex + 1) % history.length : historyIndex - 1;
+  syncHistoryState();
+  recall(
+    historyIndex < 0 ? textBeforeRecall : history[historyIndex]!,
+    direction === "older" ? "start" : "end",
+  );
+}
+
+// ---- Requests answered by the host ------------------------------------------
+let requestSeq = 0;
+let ghostTurn = 0;
+/** requestId → resolver. A cancelled or superseded request settles locally:
+ *  the host intentionally never answers those. */
+const pending = new Map<string, (result: unknown) => void>();
+
+function request<T>(
+  message: Msg,
+  signal: AbortSignal,
+  fallback: T,
+  timeoutMs?: number,
+): Promise<T> {
+  if (signal.aborted) return Promise.resolve(fallback);
+  requestSeq += 1;
+  const requestId = `r${requestSeq}`;
+  return new Promise<T>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (result: unknown): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (pending.delete(requestId)) resolve(result as T);
+    };
+    pending.set(requestId, settle);
+    signal.addEventListener("abort", () => settle(fallback), { once: true });
+    if (timeoutMs !== undefined) timer = setTimeout(() => settle(fallback), timeoutMs);
+    post({ ...message, requestId });
+  });
+}
+
+/** Keywords are local, so a slow or dead database may not hold up the list. */
+const COMPLETION_TIMEOUT_MS = 2000;
+
+// ---- Shell --------------------------------------------------------------------
+root.innerHTML = `<div class="VSKit-console">
     <div class="VSKit-console-tabs" role="tablist"></div>
     <div class="VSKit-console-toolbar">
       <button id="consoleRunBtn" class="VSKit-console-primary" title="Run (Cmd/Ctrl+Enter)">Run</button>
       <button id="consoleRunSelectionBtn" class="VSKit-console-secondary">Run Selection</button>
       <button id="consoleExplainBtn" class="VSKit-console-secondary">Explain</button>
       <button id="consoleExplainAnalyzeBtn" class="VSKit-console-secondary">Explain Analyze</button>
-      <button id="consoleFormatBtn" class="VSKit-console-secondary">Format</button>
+      <button id="consoleFormatBtn" class="VSKit-console-secondary" title="Format SQL (Shift+Alt+F)">Format</button>
       <button id="consoleSaveBtn" class="VSKit-console-secondary">Save</button>
       <button id="consoleNewTabBtn" class="VSKit-console-secondary">+ Tab</button>
       <button id="consoleHistoryBtn" class="VSKit-console-secondary">History</button>
       <button id="consoleClearDraftsBtn" class="VSKit-console-secondary" title="Clear all saved console drafts">Clear drafts</button>
-      <button id="consoleSchemaBtn" class="VSKit-console-schema-chip" title="Active schema — click to change" aria-label="Active schema">$(symbol-namespace) default</button>
+      <button id="consoleSchemaBtn" class="VSKit-console-schema-chip" title="Active schema — click to change" aria-label="Active schema"></button>
     </div>
-    <div class="VSKit-console-editor-wrap">
-      <pre id="consoleSyntaxHighlight" class="VSKit-console-syntax" aria-hidden="true"></pre>
-      <textarea id="consoleSqlEditor" class="VSKit-console-editor" rows="12" placeholder="Type SQL here…" spellcheck="false"></textarea>
-      <div id="consoleGhostOverlay" class="VSKit-console-ghost" hidden aria-hidden="true"></div>
-    </div>
+    <div id="consoleSqlEditor" class="VSKit-console-editor-wrap"></div>
     <pre id="consolePlanPane" class="VSKit-console-plan" hidden></pre>
     <div id="consoleHistoryPane" class="VSKit-console-history" hidden></div>
   </div>`;
-  const e = editor();
-  if (e) e.value = a?.buffer ?? "";
-  syncSyntaxHighlight();
-  renderTabs();
-  wireControls();
-  const p = document.getElementById("consolePlanPane") as HTMLElement | null;
-  if (p && plan) { p.hidden = false; p.textContent = plan; }
-  // The menu node exists from the first render (TASK-002 DOM contract:
-  // `.VSKit-console-contextmenu` present, hidden, before any right-click).
-  ensureContextMenu();
+
+const editor = createSqlEditor(byId("consoleSqlEditor"), root.dataset.editorWorker, {
+  onEdit,
+  onRun: runCurrent,
+  onFormat: format,
+  onSave: save,
+  onRecall,
+  async ghostText(tabId, documentText, cursorOffset, signal) {
+    const turn = ++ghostTurn;
+    const suffix = await request<string | null>(
+      { type: "requestAutocomplete", tabId, cursorOffset, documentText }, signal, null,
+    );
+    // Stop the AI call nobody waits for — unless a newer request replaced it,
+    // which the host already cancels by itself.
+    if (signal.aborted && turn === ghostTurn) post({ type: "clearAutocomplete", tabId });
+    return suffix;
+  },
+  completions(documentText, cursorOffset, signal) {
+    return request<ConsoleCompletionItem[]>(
+      { type: "requestCompletions", cursorOffset, documentText },
+      signal, [], COMPLETION_TIMEOUT_MS,
+    );
+  },
+});
+
+/** Put a history entry in the editor: an undoable edit that keeps the walk. */
+function recall(text: string, caret: "start" | "end"): void {
+  recalling = true;
+  try {
+    editor.replaceText(text, caret);
+  } finally {
+    recalling = false;
+  }
 }
+
+// ---- Actions ------------------------------------------------------------------
+function runSelection(): boolean {
+  const text = editor.getSelectedText();
+  if (!text) return false;
+  post({ type: "runSelection", tabId: activeTabId, text });
+  return true;
+}
+function runCurrent(): void {
+  const sql = editor.getText();
+  if (!sql.trim() || runSelection()) return;
+  post({ type: "runConsole", sql });
+}
+function explain(analyze: boolean): void {
+  const sql = editor.getText();
+  if (sql.trim()) post({ type: "explain", tabId: activeTabId, sql, analyze });
+}
+function format(): void {
+  if (!editor.getText().trim()) return;
+  // The host formats ITS copy of the buffer, so it needs the latest text.
+  flushPending();
+  post({ type: "format", tabId: activeTabId });
+  editor.focus();
+}
+function save(): void {
+  const sql = editor.getText();
+  if (sql.trim()) post({ type: "saveConsoleAsSql", sql });
+}
+/** Post a tab operation after the pending edit it would otherwise overtake. */
+function postTabOperation(msg: Msg): void {
+  flushPending();
+  post(msg);
+}
+
+function onClick(id: string, handler: () => void): void {
+  byId(id).addEventListener("click", handler);
+}
+onClick("consoleRunBtn", runCurrent);
+onClick("consoleRunSelectionBtn", () => { runSelection(); });
+onClick("consoleExplainBtn", () => explain(false));
+onClick("consoleExplainAnalyzeBtn", () => explain(true));
+onClick("consoleFormatBtn", format);
+onClick("consoleSaveBtn", save);
+onClick("consoleNewTabBtn", () => postTabOperation({ type: "createTab" }));
+onClick("consoleHistoryBtn", () => {
+  post({ type: "historyList" });
+  const pane = byId("consoleHistoryPane");
+  pane.hidden = !pane.hidden;
+  renderHistory();
+});
+onClick("consoleClearDraftsBtn", () => {
+  // The explicit click IS the confirmation — no dialog.
+  resetDrafts();
+  activeTab().buffer = "";
+  editor.setText(activeTabId, "");
+  clearing = true;
+  post({ type: "clearDrafts" });
+});
+onClick("consoleSchemaBtn", () => {
+  if (schemaConnectionId !== undefined) post({ type: "pickActiveSchema" });
+});
+
+function resetDrafts(): void {
+  cancelPendingFlush();
+  dirtyTabs.clear();
+  resetHistoryWalk();
+}
+
+// ---- Rendering ------------------------------------------------------------------
 function renderTabs(): void {
-  const bar = document.querySelector(".VSKit-console-tabs") as HTMLElement | null;
-  if (!bar) return;
-  bar.innerHTML = "";
-  for (const tab of tabs) {
+  const bar = root.querySelector(".VSKit-console-tabs") as HTMLElement;
+  bar.replaceChildren(...tabs.map((tab) => {
+    const active = tab.id === activeTabId;
     const node = document.createElement("button");
     node.type = "button";
-    node.className = `VSKit-console-tab${tab.id === activeTabId ? " VSKit-console-tab-active" : ""}`;
+    node.className = `VSKit-console-tab${active ? " VSKit-console-tab-active" : ""}`;
     node.setAttribute("role", "tab");
+    node.setAttribute("aria-selected", String(active));
     node.textContent = tab.name;
-    node.addEventListener("click", () => {
-      // ARP-08 divergence fix: flush the pending buffer BEFORE the switch so
-      // the host has the latest text before it pushes `state` back.
-      syncBuffer();
-      flushPending();
-      post({ type: "switchTab", tabId: tab.id });
-    });
+    node.addEventListener("click", () => postTabOperation({ type: "switchTab", tabId: tab.id }));
     const close = document.createElement("span");
     close.className = "VSKit-console-tab-close";
     close.textContent = "×";
     close.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      syncBuffer();
-      flushPending();
-      post({ type: "closeTab", tabId: tab.id });
+      postTabOperation({ type: "closeTab", tabId: tab.id });
     });
     node.appendChild(close);
-    bar.appendChild(node);
-  }
+    return node;
+  }));
 }
-function runCurrent(): void {
-  syncBuffer();
-  const e = editor();
-  if (!e || !e.value.trim()) return;
-  if (e.selectionStart !== e.selectionEnd) {
-    post({ type: "runSelection", tabId: activeTabId, text: e.value.slice(e.selectionStart, e.selectionEnd) });
-  } else {
-    post({ type: "runConsole", sql: e.value });
-  }
-}
-function wireControls(): void {
-  const e = editor();
-  document.getElementById("consoleRunBtn")?.addEventListener("click", () => runCurrent());
-  document.getElementById("consoleRunSelectionBtn")?.addEventListener("click", () => {
-    syncBuffer();
-    if (e && e.selectionStart !== e.selectionEnd) {
-      post({ type: "runSelection", tabId: activeTabId, text: e.value.slice(e.selectionStart, e.selectionEnd) });
-    }
-  });
-  document.getElementById("consoleExplainBtn")?.addEventListener("click", () => {
-    syncBuffer();
-    if (activeTab().buffer.trim()) post({ type: "explain", tabId: activeTabId, sql: activeTab().buffer, analyze: false });
-  });
-  document.getElementById("consoleExplainAnalyzeBtn")?.addEventListener("click", () => {
-    syncBuffer();
-    if (activeTab().buffer.trim()) post({ type: "explain", tabId: activeTabId, sql: activeTab().buffer, analyze: true });
-  });
-  document.getElementById("consoleFormatBtn")?.addEventListener("click", () => {
-    syncBuffer();
-    if (activeTab().buffer.trim()) post({ type: "format", tabId: activeTabId });
-  });
-  document.getElementById("consoleSaveBtn")?.addEventListener("click", () => {
-    syncBuffer();
-    if (activeTab().buffer.trim()) post({ type: "saveConsoleAsSql", sql: activeTab().buffer });
-  });
-  document.getElementById("consoleNewTabBtn")?.addEventListener("click", () => post({ type: "createTab" }));
-  document.getElementById("consoleHistoryBtn")?.addEventListener("click", () => {
-    post({ type: "historyList" });
-    const h = document.getElementById("consoleHistoryPane") as HTMLElement;
-    h.hidden = !h.hidden;
-    renderHistory();
-  });
-  document.getElementById("consoleClearDraftsBtn")?.addEventListener("click", () => {
-    // The explicit click IS the confirmation (PLAN §3) — no dialog.
-    const ed = editor();
-    if (ed) ed.value = "";
-    syncSyntaxHighlight();
-    activeTab().buffer = "";
-    dirtyByTab.delete(activeTabId);
-    cancelPendingFlush();
-    post({ type: "clearDrafts" });
-  });
-  // ACTIVE-SCHEMA chip — click delegates to the same QuickPick flow the
-  // status-bar chip uses. The chip is disabled when no connection is
-  // active; the host-side guard skips the picker in that case too.
-  document.getElementById("consoleSchemaBtn")?.addEventListener("click", () => {
-    if (activeSchemaConnectionId === undefined) return;
-    post({ type: "pickActiveSchema" });
-  });
-  renderSchemaChip();
-  e?.addEventListener("input", () => {
-    activeTab().buffer = e.value;
-    syncSyntaxHighlight();
-    // The host reads the active schema dynamically for every run. The editor
-    // therefore needs no SQL rewrite when the namespace chip changes.
-    dirtyByTab.add(activeTabId);
-    if (flushTimer !== null) clearTimeout(flushTimer);
-    flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
-    requestGhost();
-  });
-  e?.addEventListener("scroll", syncSyntaxHighlight);
-  e?.addEventListener("keydown", (ev: KeyboardEvent) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); hideContextMenu(); runCurrent(); return; }
-    if (ev.key === "Tab" && ghostVisible && isGhostEligible(e)) {
-      ev.preventDefault();
-      acceptGhost();
-      return;
-    }
-    if (ev.key === "ArrowRight" && ghostVisible && isGhostEligible(e)) {
-      // Right-arrow at end of buffer (no selection) commits the suffix and
-      // moves the caret to the end. We only post accept; the host updates
-      // the buffer and posts state back, which triggers render() and the
-      // caret lands naturally.
-      acceptGhost();
-      return;
-    }
-    // History recall: only when the caret is at an edge and nothing is selected.
-    if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && e.selectionStart === e.selectionEnd && history.length > 0) {
-      const atStart = ev.key === "ArrowUp" && e.selectionStart === 0;
-      const atEnd = ev.key === "ArrowDown" && e.selectionStart === e.value.length;
-      if (!atStart && !atEnd) return;
-      ev.preventDefault();
-      historyIndex = ev.key === "ArrowUp"
-        ? (historyIndex + 1) % history.length
-        : (historyIndex - 1 + history.length) % history.length;
-      e.value = history[historyIndex];
-      activeTab().buffer = e.value;
-      syncSyntaxHighlight();
-      // ARP-08: keyboard history recall mutates the buffer — arm the flush.
-      dirtyByTab.add(activeTabId);
-      if (flushTimer !== null) clearTimeout(flushTimer);
-      flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
-    }
-  });
-  // In-webview right-click menu on the editor.
-  e?.addEventListener("contextmenu", (ev: MouseEvent) => {
-    ev.preventDefault();
-    const menu = ensureContextMenu();
-    menu.style.left = `${ev.clientX}px`;
-    menu.style.top = `${ev.clientY}px`;
-    menu.hidden = false;
-  });
-}
+
 function renderHistory(): void {
-  const h = document.getElementById("consoleHistoryPane") as HTMLElement | null;
-  if (!h) return;
-  h.innerHTML = "";
-  history.forEach((sql, i) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "VSKit-console-history-item";
-    b.textContent = sql;
-    b.addEventListener("click", () => {
-      const ed = editor();
-      if (ed) { ed.value = sql; syncSyntaxHighlight(); activeTab().buffer = sql; }
+  byId("consoleHistoryPane").replaceChildren(...history.map((sql, i) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "VSKit-console-history-item";
+    item.textContent = sql;
+    item.addEventListener("click", () => {
+      if (historyIndex < 0) textBeforeRecall = editor.getText();
       historyIndex = i;
-      // ARP-08: a recall mutates the buffer — arm the flush for it too.
-      dirtyByTab.add(activeTabId);
-      if (flushTimer !== null) clearTimeout(flushTimer);
-      flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
+      syncHistoryState();
+      recall(sql, "end");
+      editor.focus();
     });
-    h.appendChild(b);
-  });
-}
-// ---- AIC-004 ghost-text functions -----------------------------------------
-
-function requestGhost(): void {
-  const e = editor();
-  if (!e) return;
-  ghostRequestSeq += 1;
-  const requestId = `r${ghostRequestSeq}`;
-  ghostRequestIdByTab.set(activeTabId, requestId);
-  // Hide any visible ghost while a new request is in flight.
-  clearGhostOverlay();
-  post({
-    type: "requestAutocomplete",
-    tabId: activeTabId,
-    requestId,
-    cursorOffset: e.selectionStart,
-    documentText: e.value,
-  });
+    return item;
+  }));
 }
 
-function isGhostEligible(e: HTMLTextAreaElement): boolean {
-  // Eligible when the caret sits at the end of the buffer with no selection
-  // — both Tab and right-arrow commit semantics. Other positions leave the
-  // ghost visible but inert.
-  return e.selectionStart === e.value.length && e.selectionEnd === e.value.length;
+// Mirrors the host's `schemaChanged` posts. No connection id = no connection.
+let schema: string | undefined;
+let schemaConnectionId: string | undefined;
+function renderSchemaChip(): void {
+  const btn = byId<HTMLButtonElement>("consoleSchemaBtn");
+  const connected = schemaConnectionId !== undefined;
+  btn.disabled = !connected;
+  btn.textContent = connected ? `Schema: ${schema ?? "default"}` : "No connection";
+  btn.title = connected
+    ? schema
+      ? `Active namespace: ${schema}. New queries execute in this schema.`
+      : "No namespace pinned — queries execute with the server default search_path. Click to choose one."
+    : "No active connection. Open a connection to choose a namespace.";
 }
 
-function acceptGhost(): void {
-  const e = editor();
-  if (!e) return;
-  const requestId = ghostRequestIdByTab.get(activeTabId);
-  const suffix = ghostSuffixByTab.get(activeTabId);
-  if (!requestId || !suffix) return;
-  // Mutate the local tab buffer (single source of truth) and let the
-  // editor's input event re-fire, then post the accept for the host to
-  activeTab().buffer = activeTab().buffer + suffix;
-  e.value = activeTab().buffer;
-  syncSyntaxHighlight();
-  e.selectionStart = e.value.length;
-  e.selectionEnd = e.value.length;
-  // ARP-08: the accepted suffix mutates the buffer — arm the flush so the
-  // host persists the completed statement even if the webview dies first.
-  dirtyByTab.add(activeTabId);
-  if (flushTimer !== null) clearTimeout(flushTimer);
-  flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
-  clearGhostForTab(activeTabId);
+/** Show `activeTabId` and drop the models of tabs that are gone. */
+function showActiveTab(): void {
+  editor.openTab(activeTabId, activeTab().buffer);
+  editor.retainTabs(new Set(tabs.map((t) => t.id)));
+  renderTabs();
 }
 
-function clearGhostOverlay(): void {
-  ghostVisible = false;
-  if (ghostEl) {
-    ghostEl.textContent = "";
-    ghostEl.hidden = true;
+function applyState(nextTabs: Tab[], nextActive: string | undefined): void {
+  const previous = new Map(tabs.map((t) => [t.id, t]));
+  // Sent before the host handled Clear drafts (a Format reply, say): it still
+  // holds the cleared text. The fresh tab follows.
+  if (clearing && (nextTabs.length !== 1 || previous.has(nextTabs[0]!.id))) return;
+  // A reloaded webview starts counting again; stay ahead of the host's copy.
+  for (const tab of nextTabs) revision = Math.max(revision, tab.revision ?? 0);
+  const switched = nextActive !== undefined && nextActive !== activeTabId;
+  editedSinceState = false;
+  if (clearing) {
+    // The fresh tab after Clear drafts. The old text is already gone, so
+    // anything in the editor was typed since: move it to the new tab.
+    clearing = false;
+    const typed = activeTab().buffer;
+    if (typed) {
+      nextTabs = [{ ...nextTabs[0]!, buffer: typed }];
+      dirtyTabs.add(nextTabs[0]!.id);
+      cancelPendingFlush();
+      flushTimer = setTimeout(flushPending, FLUSH_DEBOUNCE_MS);
+    }
   }
-}
-
-function clearGhostForTab(tabId: string): void {
-  ghostRequestIdByTab.delete(tabId);
-  ghostSuffixByTab.delete(tabId);
-  if (tabId === activeTabId) clearGhostOverlay();
-}
-
-function showGhostOverlay(suffix: string, caretOffset: number, fullText: string): void {
-  if (!ghostEl) ghostEl = document.getElementById("consoleGhostOverlay") as HTMLDivElement | null;
-  if (!ghostEl) return;
-  // Escape via textContent — overlay is plain text, never interpreted.
-  ghostEl.textContent = suffix;
-  ghostEl.hidden = false;
-  ghostVisible = true;
-  positionGhost(caretOffset, fullText);
-}
-
-function positionGhost(caretOffset: number, fullText: string): void {
-  const e = editor();
-  if (!e || !ghostEl) return;
-  // Use a text-mirror to compute caret pixel offset within the textarea.
-  if (!ghostMirror) {
-    const mirror = document.createElement("div");
-    mirror.className = "VSKit-console-ghost-mirror";
-    mirror.setAttribute("aria-hidden", "true");
-    document.body.appendChild(mirror);
-    ghostMirror = mirror;
+  tabs = nextTabs.map((tab) => {
+    const local = previous.get(tab.id);
+    const newerLocally =
+      dirtyTabs.has(tab.id) || (tab.revision ?? 0) < (sentRevision.get(tab.id) ?? 0);
+    if (local && newerLocally) return { ...tab, buffer: local.buffer };
+    editor.setText(tab.id, tab.buffer);
+    return tab;
+  });
+  const ids = new Set(tabs.map((t) => t.id));
+  for (const id of previous.keys()) {
+    if (ids.has(id)) continue;
+    dirtyTabs.delete(id);
+    sentRevision.delete(id);
   }
-  const m = ghostMirror;
-  const style = getComputedStyle(e);
-  m.style.font = style.font;
-  m.style.lineHeight = style.lineHeight;
-  m.style.padding = style.padding;
-  m.style.border = style.border;
-  m.style.boxSizing = style.boxSizing;
-  m.style.whiteSpace = "pre-wrap";
-  m.style.wordWrap = "break-word";
-  m.style.width = `${e.clientWidth}px`;
-  m.textContent = fullText.slice(0, caretOffset);
-  // The trailing span holds a zero-width marker so we can read offsetLeft.
-  const span = document.createElement("span");
-  span.textContent = "\u200b";
-  m.appendChild(span);
-  const rect = e.getBoundingClientRect();
-  const mirrorRect = m.getBoundingClientRect();
-  const left = span.offsetLeft - e.scrollLeft;
-  const top = span.offsetTop - e.scrollTop;
-  ghostEl.style.left = `${left}px`;
-  ghostEl.style.top = `${top}px`;
-  // Mirror dimensions must match the textarea so coordinates agree.
-  void rect;
-  void mirrorRect;
-  // The mirror is hidden — only used to measure.
-  m.style.position = "absolute";
-  m.style.visibility = "hidden";
-  m.style.left = "-9999px";
-  m.style.top = "0";
+  activeTabId = nextActive ?? tabs.find((t) => t.active)?.id ?? tabs[0]?.id ?? activeTabId;
+  if (switched) resetHistoryWalk();
+  showActiveTab();
+  if (switched && document.hasFocus()) editor.focus();
+}
+
+function strings(value: unknown): string[] | null {
+  return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : null;
 }
 
 window.addEventListener("message", (ev: MessageEvent<Msg>) => {
   const msg = ev.data;
   if (!msg || typeof msg !== "object") return;
-  if (msg.type === "state" && Array.isArray(msg.tabs)) {
-    // Tab registry or active tab changed → clear ghost for the previous tab.
-    const prev = activeTabId;
-    tabs = msg.tabs as unknown as Tab[];
-    activeTabId = typeof msg.activeTabId === "string"
-      ? msg.activeTabId
-      : (tabs.find((t) => t.active)?.id ?? tabs[0]?.id ?? activeTabId);
-    if (prev !== activeTabId) {
-      // Tab switch — drop the ghost entirely.
-      clearGhostForTab(prev);
-      clearGhostOverlay();
-    }
-    history = Array.isArray(msg.history) ? msg.history.filter((x): x is string => typeof x === "string") : history;
-    render();
-    return;
-  }
-  if (msg.type === "historyList" && Array.isArray(msg.items)) {
-    history = msg.items.filter((x): x is string => typeof x === "string");
-    renderHistory();
-    return;
-  }
-  if (msg.type === "explainResult") {
-    plan = typeof msg.plan === "string" ? msg.plan : "";
-    const p = document.getElementById("consolePlanPane") as HTMLElement | null;
-    if (p) { p.hidden = false; p.textContent = typeof msg.error === "string" ? msg.error : plan; }
-  }
-  // AIC-004 — autocomplete result.
-  if (msg.type === "autocompleteResult" && typeof msg.tabId === "string") {
-    const tabId = msg.tabId as string;
-    const currentRequestId = ghostRequestIdByTab.get(activeTabId);
-    if (msg.requestId !== currentRequestId) return;
-    if (msg.suffix === null || msg.suffix === undefined || (typeof msg.suffix === "string" && msg.suffix.length === 0)) {
-      ghostSuffixByTab.delete(tabId);
-      clearGhostOverlay();
+  switch (msg.type) {
+    case "state":
+      if (!Array.isArray(msg.tabs) || msg.tabs.length === 0) return;
+      history = strings(msg.history) ?? history;
+      applyState(msg.tabs as Tab[], typeof msg.activeTabId === "string" ? msg.activeTabId : undefined);
+      renderHistory();
+      syncHistoryState();
+      return;
+    case "historyList":
+      history = strings(msg.items) ?? history;
+      resetHistoryWalk();
+      renderHistory();
+      return;
+    case "explainResult": {
+      const pane = byId("consolePlanPane");
+      pane.hidden = false;
+      pane.textContent = typeof msg.error === "string" ? msg.error : String(msg.plan ?? "");
       return;
     }
-    const suffix = msg.suffix as string;
-    ghostSuffixByTab.set(tabId, suffix);
-    if (tabId !== activeTabId) return;
-    const e = editor();
-    if (!e) return;
-    showGhostOverlay(suffix, e.selectionStart, e.value);
-    return;
-  }
-  if (msg.type === "autocompleteClear" && typeof msg.tabId === "string") {
-    clearGhostForTab(msg.tabId as string);
-    return;
-  }
-  // ARP-08 TASK-ARP08-001/003 — the host wiped persisted drafts; restore
-  // pre-input: one fresh empty tab, rendered through the existing path.
-  if (msg.type === "draftsCleared") {
-    cancelPendingFlush();
-    dirtyByTab.clear();
-    tabs = [{ id: "tab-1", name: "Query 1", buffer: "", active: true }];
-    activeTabId = "tab-1";
-    historyIndex = -1;
-    render();
-    return;
-  }
-  // ACTIVE-SCHEMA chip — host fans every store/connection change out to
-  // keep every panel's chip in sync.
-  if (msg.type === "schemaChanged") {
-    activeSchema = (typeof msg.schema === "string" ? msg.schema : null);
-    activeSchemaConnectionId =
-      typeof msg.connectionId === "string" ? msg.connectionId : undefined;
-    renderSchemaChip();
-    return;
+    case "autocompleteResult":
+      if (typeof msg.requestId === "string") {
+        pending.get(msg.requestId)?.(typeof msg.suffix === "string" ? msg.suffix : null);
+      }
+      return;
+    case "completionsResult":
+      if (typeof msg.requestId === "string") {
+        pending.get(msg.requestId)?.(Array.isArray(msg.items) ? msg.items : []);
+      }
+      return;
+    case "draftsCleared":
+      // The host wiped the drafts. Its `state` (one fresh tab) normally got
+      // here first — keep that tab: inventing an id the host does not know
+      // would make it silently ignore everything typed from now on. Text typed
+      // into it since is new, not a draft to clear.
+      if (editedSinceState || dirtyTabs.size > 0) return;
+      resetDrafts();
+      tabs = [{ id: tabs.length === 1 ? tabs[0]!.id : "tab-1", name: "Query 1", buffer: "", active: true }];
+      activeTabId = tabs[0]!.id;
+      editor.setText(activeTabId, "");
+      showActiveTab();
+      return;
+    case "schemaChanged":
+      schema = typeof msg.schema === "string" && msg.schema ? msg.schema : undefined;
+      schemaConnectionId = typeof msg.connectionId === "string" ? msg.connectionId : undefined;
+      renderSchemaChip();
+      return;
   }
 });
 
-/** Apply the current `activeSchema` / `activeSchemaConnectionId` mirror
- *  into the chip button. Pure DOM — called both after `schemaChanged`
- *  posts AND on first render so the chip shows the right label before
- *  the host pushes the first frame. */
-function renderSchemaChip(): void {
-  const btn = document.getElementById("consoleSchemaBtn") as HTMLButtonElement | null;
-  if (!btn) return;
-  const hasConn = activeSchemaConnectionId !== undefined;
-  btn.disabled = !hasConn;
-  btn.textContent = hasConn
-    ? activeSchema
-      ? `$(symbol-namespace) ${activeSchema}`
-      : "$(symbol-namespace) default"
-    : "$(symbol-namespace) no connection";
-  btn.title = hasConn
-    ? activeSchema
-      ? `Active namespace: ${activeSchema}. New queries execute in this schema.`
-      : "No namespace pinned — queries execute with the server default search_path. Click to choose one."
-    : "No active connection. Open a connection to choose a namespace.";
-}
-
-// ARP-08 — belt for abrupt webview death: flush the pending buffer when the
-// page hides (user switched away / closed the editor) or unloads. Both share
-// `flushPending()`, which clears the debounce timer after posting.
+// Belt for abrupt webview death: hand over the pending edit when the page
+// hides (user switched away / closed the editor) or unloads.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushPending();
 });
-window.addEventListener("beforeunload", () => {
-  flushPending();
+window.addEventListener("beforeunload", flushPending);
+// Clicking the panel's title focuses the page, not an element: send the caret
+// to the editor so the user can type straight away.
+window.addEventListener("focus", () => {
+  if (document.activeElement === document.body) editor.focus();
 });
-render();
-export {};
+
+renderSchemaChip();
+showActiveTab();
+editor.focus();

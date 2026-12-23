@@ -110,6 +110,51 @@ describeIfBundle("TASK-AH-003 append-only result tabs", () => {
     expect(debug().getActiveTab()).toBe(2);
   });
 
+  /** Header names and cell text the live grid shows. */
+  function gridContent(root: HTMLDivElement): { headers: string[]; cells: unknown[] } {
+    const api = (root.querySelector(".VSKit-ag-host") as unknown as {
+      __VSKitApi: {
+        getColumnDefs(): Array<{ field: string; headerName: string }>;
+        getDisplayedRowAtIndex(i: number): { data: Record<string, unknown> };
+      };
+    }).__VSKitApi;
+    const defs = api.getColumnDefs();
+    const row = api.getDisplayedRowAtIndex(0).data;
+    return { headers: defs.map((d) => d.headerName), cells: defs.map((d) => row[d.field]) };
+  }
+  function select(index: number, sql: string, column: string, value: unknown): Record<string, unknown> {
+    return {
+      ...result(index, { runNo: index + 1, runStmtNo: 1 }), sql, batched: true,
+      result: { columns: [column], rows: [[value]], rowCount: null, durationMs: 1 },
+    };
+  }
+
+  itIfBundle("a new run with as many columns as the last one shows its own columns, values and paging", async () => {
+    const { root, received } = loadBundle();
+    const first = select(0, "SELECT id FROM customers", "id", 7);
+    dispatch(state([first]));
+    await flush();
+    expect(gridContent(root)).toEqual({ headers: ["id"], cells: [7] });
+    // The host announces the run before it has any rows.
+    dispatch({ ...state([first, { ...result(1, { runNo: 2, runStmtNo: 1 }), sql: "SELECT 41 AS total", status: "running", result: undefined }]), busy: true });
+    await flush();
+    dispatch(state([first, select(1, "SELECT 41 AS total", "total", 41)]));
+    await flush();
+    expect(gridContent(root)).toEqual({ headers: ["total"], cells: [41] });
+    received.length = 0;
+    (window as unknown as { __VSKitCheckLoadMoreForHost(): void }).__VSKitCheckLoadMoreForHost();
+    expect(received.filter((m) => m.type === "loadMore")).toEqual([{ type: "loadMore", index: 1 }]);
+  });
+
+  itIfBundle("a different statement reusing a tab with the same column count replaces the columns", async () => {
+    const { root } = loadBundle();
+    dispatch(state([select(0, "SELECT id FROM customers", "id", 7)]));
+    await flush();
+    dispatch(state([select(0, "SELECT name FROM products", "name", "pen")]));
+    await flush();
+    expect(gridContent(root)).toEqual({ headers: ["name"], cells: ["pen"] });
+  });
+
   itIfBundle("stamped entries show Run N · <hint> (SQL/label/Stmt M) — Messages-first + reverse-chrono", async () => {
     const { root } = loadBundle();
     dispatch(state([

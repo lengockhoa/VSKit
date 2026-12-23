@@ -167,6 +167,8 @@ function getStatementErrorMarker(): StatementErrorMarker {
 /** Cycle AIC TASK-AIC-005 — singletons for the autocomplete wiring. */
 let autocompleteService: SqlAutocompleteService | null = null;
 let autocompleteRegistration: AutocompleteRegistration | null = null;
+/** Schema completion shared by SQL files and the SQL Console editor. */
+let sqlCompletion: SqlCompletionProvider | null = null;
 let extensionUriForForm: vscode.Uri = vscode.Uri.file("/");
 let runScriptTerminal: vscode.Terminal | null = null;
 /**
@@ -828,7 +830,7 @@ export async function activate(
       sqlSemanticTokens.refresh();
     }),
   );
-  const sqlCompletion = new SqlCompletionProvider({
+  sqlCompletion = new SqlCompletionProvider({
     cache: schemaCache,
     catalog: createCatalogResolver(schemaCache, {
       // DBX-08 — admission is the DECLARED catalog capability of the active
@@ -843,6 +845,10 @@ export async function activate(
       },
     }),
     hasConnection: () => mgr.getActive() !== null,
+    activeSchema: () => {
+      const active = mgr.getActive();
+      return active ? activeSchemaStore.get(active.id) : undefined;
+    },
   });
   // Guard: partial `vscode` test mocks (extension.test.ts) chỉ stub
   // registerCodeLensProvider — real VS Code luôn có API này.
@@ -3009,6 +3015,8 @@ function commandOpenConsole(
       onAutocomplete: autocompleteRegistration
         ? (req) => autocompleteRegistration!.consoleAutocomplete(req)
         : undefined,
+      onComplete: async (documentText, cursorOffset) =>
+        (await sqlCompletion?.completeAt(documentText, cursorOffset)) ?? [],
       onRun: async (sql: string) => {
         if (!mgr.getActive()) {
           await promptToAddConnectionOrSelect();

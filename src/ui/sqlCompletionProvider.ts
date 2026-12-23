@@ -1,18 +1,21 @@
 // src/ui/sqlCompletionProvider.ts
 // TASK-008 — CompletionItemProvider cho SQL, fed bởi SchemaCache.
 //
-// Logic trigger (chỉ nhìn text TRƯỚC cursor trên dòng hiện tại):
-//   - `<identifier>.` → nếu identifier trùng tên table (search all tables)
-//     → columns của table đó (Property kind) + FK-target tables (Class kind,
-//     gated by Postgres + catalog capability); ngược lại coi identifier là
-//     schema → tables trong schema đó (Class kind).
-//   - `<prefix>` (identifier đang gõ) → schemas (Module kind) + tables
-//     (Class kind) + SQL keywords (Keyword kind) + catalog rows (views
-//     as Class, routines as Function, sequences as Constant, gated by
-//     Postgres + catalog capability), lọc theo prefix.
-//   - Không có active connection, hoặc adapter lỗi → [] (never-crash;
-//     VS Code vẫn có word-based suggestions cơ bản).
+// `completeAt(text, offset)` is the one source of suggestions; VS Code's SQL
+// files get it through provideCompletionItems, the SQL Console through the
+// panel's `requestCompletions` message.
+//   - `<name>.` / `<name>.par` → the alias or table of the current statement
+//     (then any known table) → its columns + FK-target tables (gated by
+//     Postgres + catalog capability); otherwise <name> is a schema → tables.
+//     `<schema>.<table>.` → columns of exactly that table.
+//   - `<prefix>` → columns of the statement's tables (not where a table name
+//     belongs) + schemas + tables + SQL keywords + catalog rows (views,
+//     routines, sequences), filtered by prefix.
+//   - No active connection, or the adapter fails → [] (never-crash).
 import * as vscode from "vscode";
+import type { TableInfo } from "../adapters/types";
+import { resolveTableName, tableContextAt, type SqlTableRef } from "../core/sqlTableRefs";
+import type { ConsoleCompletionItem } from "./consolePanelMessages";
 import type { SchemaCache } from "./schemaCache";
 import type {
   CatalogForeignKeyRow,
@@ -43,10 +46,35 @@ export interface SqlCompletionProviderDeps {
   isPostgres?: () => boolean;
   /** False khi không có active connection → provider im lặng ([]). */
   hasConnection?: () => boolean;
+  /** Schema pinned for the active connection — where unqualified names run. */
+  activeSchema?: () => string | undefined;
 }
 
 /** Schema treated as "default" — single source of truth for unqualified inserts. */
 const DEFAULT_SCHEMA = "public";
+
+/** Characters before the caret that can hold `schema.table.partial`. Bounded:
+ *  the regexes below are quadratic on a long literal and block the host. */
+const MAX_NAME_PATH = 512;
+
+/** Tables whose columns are offered without a qualifier — bounds the number
+ *  of introspection queries one keystroke can cause. */
+const MAX_COLUMN_TABLES = 8;
+
+const NAME = "(?:\"[^\"]+\"|`[^`]+`|\\[[^\\]]+\\]|[\\p{L}_][\\p{L}\\p{N}_$]*)";
+/** `[schema.]name.partial` right before the caret. */
+const AFTER_DOT_RE = new RegExp(
+  `(?:(${NAME})\\s*\\.\\s*)?(${NAME})\\s*\\.\\s*[\\p{L}\\p{N}_$]*$`, "u",
+);
+const PREFIX_RE = /([\p{L}_][\p{L}\p{N}_$]*)$/u;
+
+function unquote(name: string): string {
+  return /^["`[]/.test(name) ? name.slice(1, -1) : name;
+}
+
+function sameName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
 
 /**
  * `insertText` for a catalog item: schema-qualified when the schema differs
@@ -55,6 +83,15 @@ const DEFAULT_SCHEMA = "public";
 function catalogInsertText(name: string, schema: string): string {
   return schema === DEFAULT_SCHEMA ? name : `${schema}.${name}`;
 }
+
+const VSCODE_KIND: Record<ConsoleCompletionItem["kind"], keyof typeof vscode.CompletionItemKind> = {
+  column: "Property",
+  table: "Class",
+  schema: "Module",
+  function: "Function",
+  constant: "Constant",
+  keyword: "Keyword",
+};
 
 export class SqlCompletionProvider implements vscode.CompletionItemProvider {
   constructor(private readonly deps: SqlCompletionProviderDeps) {}
@@ -67,20 +104,35 @@ export class SqlCompletionProvider implements vscode.CompletionItemProvider {
     document: vscode.TextDocument,
     position: vscode.Position,
   ): Promise<vscode.CompletionItem[]> {
+    const items = await this.completeAt(document.getText(), document.offsetAt(position));
+    return items.map((entry) => {
+      const item = new vscode.CompletionItem(
+        entry.label,
+        vscode.CompletionItemKind[VSCODE_KIND[entry.kind]],
+      );
+      if (entry.detail !== undefined) item.detail = entry.detail;
+      if (entry.insertText !== undefined) item.insertText = entry.insertText;
+      return item;
+    });
+  }
+
+  /** Suggestions for the caret at `offset` in `text`; [] on any failure. */
+  async completeAt(text: string, offset: number): Promise<ConsoleCompletionItem[]> {
     try {
       if (this.deps.hasConnection && !this.deps.hasConnection()) return [];
-      const lineBefore = document
-        .lineAt(position.line)
-        .text.slice(0, position.character);
-
-      const dotMatch = /([A-Za-z_][\w$]*)\s*\.\s*$/.exec(lineBefore);
-      if (dotMatch) {
-        return await this.completionsAfterDot(dotMatch[1]!);
+      const start = Math.max(0, offset - MAX_NAME_PATH);
+      const nearby = text.slice(start, offset);
+      const lineBefore = nearby.slice(nearby.lastIndexOf("\n") + 1);
+      const dot = AFTER_DOT_RE.exec(lineBefore);
+      if (dot) {
+        return await this.completionsAfterDot(
+          dot[1] === undefined ? undefined : unquote(dot[1]),
+          unquote(dot[2]!),
+          text,
+          offset,
+        );
       }
-
-      const prefixMatch = /([A-Za-z_][\w$]*)$/.exec(lineBefore);
-      const prefix = prefixMatch ? prefixMatch[1]! : "";
-      return await this.rootCompletions(prefix);
+      return await this.rootCompletions(PREFIX_RE.exec(lineBefore)?.[1] ?? "", text, offset);
     } catch {
       // Completion phải never-crash — mọi lỗi → im lặng.
       return [];
@@ -99,62 +151,47 @@ export class SqlCompletionProvider implements vscode.CompletionItemProvider {
     return this.deps.isPostgres?.() ?? true;
   }
 
-  /** `<word>.` — word là table → columns + FK-target tables; ngược lại là schema → tables. */
   private async completionsAfterDot(
+    schema: string | undefined,
     word: string,
-  ): Promise<vscode.CompletionItem[]> {
-    const lower = word.toLowerCase();
+    text: string,
+    offset: number,
+  ): Promise<ConsoleCompletionItem[]> {
     const tables = await this.deps.cache.getTables();
-    const hit = tables.find((t) => t.name.toLowerCase() === lower);
+    const target: SqlTableRef | { schema?: string; table: string } = schema !== undefined
+      ? { schema, table: word }
+      : resolveTableName(tableContextAt(text, offset).refs, word, offset) ?? { table: word };
+    const hit = this.findTable(tables, target);
     if (hit) {
       const [columns, fkRows] = await Promise.all([
-        this.deps.cache.getColumns(hit.name, hit.schema),
+        this.columnItems(hit.name, hit.schema),
         this.catalogEnabled
           ? this.deps.catalog.listForeignKeys(hit.schema, hit.name)
           : Promise.resolve<readonly CatalogForeignKeyRow[]>([]),
       ]);
-      const items: vscode.CompletionItem[] = [];
-      for (const c of columns) {
-        const item = new vscode.CompletionItem(
-          c.name,
-          vscode.CompletionItemKind.Property,
-        );
-        item.detail = c.dataType;
-        items.push(item);
-      }
-      for (const fk of fkRows) {
-        const item = this.fkTargetItem(fk);
-        if (item) items.push(item);
-      }
-      return items;
+      return [...columns, ...fkRows.map(fkTargetItem)];
     }
-    const schemaTables = await this.deps.cache.getTables(word);
-    return schemaTables.map((t) => {
-      const item = new vscode.CompletionItem(
-        t.name,
-        vscode.CompletionItemKind.Class,
-      );
-      item.detail = t.schema;
-      return item;
-    });
+    // Named in the statement but not a table: a view has columns too.
+    if ("start" in target || schema !== undefined) {
+      const columns = await this.columnItems(target.table, target.schema).catch(() => []);
+      if (columns.length > 0 || schema !== undefined) return columns;
+    }
+    return (await this.deps.cache.getTables(word)).map((t) => ({
+      label: t.name, kind: "table" as const, detail: t.schema,
+    }));
   }
 
-  /** FK target-table CompletionItem: schema-qualified insert when needed. */
-  private fkTargetItem(fk: CatalogForeignKeyRow): vscode.CompletionItem | null {
-    const targetSchema = fk.target.schema ?? DEFAULT_SCHEMA;
-    const item = new vscode.CompletionItem(
-      fk.target.table,
-      vscode.CompletionItemKind.Class,
-    );
-    item.detail = targetSchema;
-    item.insertText = catalogInsertText(fk.target.table, targetSchema);
-    return item;
+  private async columnItems(table: string, schema?: string): Promise<ConsoleCompletionItem[]> {
+    const columns = await this.deps.cache.getColumns(table, schema);
+    return columns.map((c) => ({ label: c.name, kind: "column" as const, detail: c.dataType }));
   }
 
-  /** Root context — schemas + tables + keywords + catalog rows, prefix-filtered. */
+  /** Root context — columns + schemas + tables + keywords + catalog rows. */
   private async rootCompletions(
     prefix: string,
-  ): Promise<vscode.CompletionItem[]> {
+    text: string,
+    offset: number,
+  ): Promise<ConsoleCompletionItem[]> {
     const [schemas, tables, rootRows] = await Promise.all([
       this.deps.cache.getSchemas(),
       this.deps.cache.getTables(),
@@ -162,70 +199,75 @@ export class SqlCompletionProvider implements vscode.CompletionItemProvider {
         ? this.deps.catalog.listRootRows()
         : Promise.resolve<readonly CatalogRootRow[]>([]),
     ]);
+    const items = [
+      ...(await this.statementColumns(tables, rootRows, text, offset)),
+      ...schemas.map((s) => ({ label: s.name, kind: "schema" as const })),
+      ...tables.map((t) => ({ label: t.name, kind: "table" as const, detail: t.schema })),
+      ...SQL_KEYWORDS.map((label) => ({ label, kind: "keyword" as const })),
+      ...rootRows.flatMap(catalogRootItem),
+    ];
     const lowerPrefix = prefix.toLowerCase();
-    const matches = (label: string): boolean =>
-      label.toLowerCase().startsWith(lowerPrefix);
-
-    const items: vscode.CompletionItem[] = [];
-    for (const s of schemas) {
-      if (!matches(s.name)) continue;
-      const item = new vscode.CompletionItem(
-        s.name,
-        vscode.CompletionItemKind.Module,
-      );
-      items.push(item);
-    }
-    for (const t of tables) {
-      if (!matches(t.name)) continue;
-      const item = new vscode.CompletionItem(
-        t.name,
-        vscode.CompletionItemKind.Class,
-      );
-      item.detail = t.schema;
-      items.push(item);
-    }
-    for (const kw of SQL_KEYWORDS) {
-      if (!matches(kw)) continue;
-      items.push(
-        new vscode.CompletionItem(kw, vscode.CompletionItemKind.Keyword),
-      );
-    }
-    for (const row of rootRows) {
-      const item = this.catalogRootItem(row);
-      if (item && matches(String(item.label))) items.push(item);
-    }
-    return items;
+    return items.filter((item) => item.label.toLowerCase().startsWith(lowerPrefix));
   }
 
-  /** Catalog root-row CompletionItem — kind-aware; never throws. */
-  private catalogRootItem(row: CatalogRootRow): vscode.CompletionItem | null {
-    if (row.kind === "view") {
-      const item = new vscode.CompletionItem(
-        row.name,
-        vscode.CompletionItemKind.Class,
-      );
-      item.detail = `view · ${row.schema}`;
-      item.insertText = catalogInsertText(row.name, row.schema);
-      return item;
+  /** Columns of every table the current statement uses, each name once. */
+  private async statementColumns(
+    tables: readonly TableInfo[],
+    rootRows: readonly CatalogRootRow[],
+    text: string,
+    offset: number,
+  ): Promise<ConsoleCompletionItem[]> {
+    const { refs, expectsTable } = tableContextAt(text, offset);
+    if (expectsTable) return [];
+    const views = rootRows.filter((row) => row.kind === "view");
+    const used = new Map<string, TableInfo>();
+    for (const ref of refs) {
+      const hit = this.findTable(tables, ref) ?? this.findTable(views, ref);
+      if (hit && used.size < MAX_COLUMN_TABLES) used.set(`${hit.schema}.${hit.name}`, hit);
     }
-    if (row.kind === "routine") {
-      const item = new vscode.CompletionItem(
-        row.name,
-        vscode.CompletionItemKind.Function,
-      );
-      item.detail = `${row.routineKind} · ${row.schema}`;
-      item.insertText = catalogInsertText(row.name, row.schema);
-      return item;
-    }
-    if (row.kind === "sequence") {
-      const item = new vscode.CompletionItem(
-        row.name,
-        vscode.CompletionItemKind.Constant,
-      );
-      item.detail = `${row.dataType} · ${row.schema}`;
-      item.insertText = catalogInsertText(row.name, row.schema);
-      return item;
-    }
-    return null;
+    const lists = await Promise.all(
+      // One unreadable table must not empty the whole list.
+      [...used.values()].map((t) => this.columnItems(t.name, t.schema).catch(() => [])),
+    );
+    return [...new Map(lists.flat().map((item) => [item.label, item])).values()];
+  }
+
+  /** The table a name stands for. Without a schema, the one the query would
+   *  read: the pinned schema first, then the default one, then any. */
+  private findTable<T extends { name: string; schema: string }>(
+    tables: readonly T[],
+    target: { schema?: string; table: string },
+  ): T | undefined {
+    const matches = tables.filter((t) => sameName(t.name, target.table));
+    const inSchema = (schema: string | undefined): T | undefined =>
+      schema === undefined ? undefined : matches.find((t) => sameName(t.schema, schema));
+    if (target.schema !== undefined) return inSchema(target.schema);
+    return inSchema(this.deps.activeSchema?.()) ?? inSchema(DEFAULT_SCHEMA) ?? matches[0];
+  }
+}
+
+/** FK target-table item: schema-qualified insert when needed. */
+function fkTargetItem(fk: CatalogForeignKeyRow): ConsoleCompletionItem {
+  const schema = fk.target.schema ?? DEFAULT_SCHEMA;
+  return {
+    label: fk.target.table,
+    kind: "table",
+    detail: schema,
+    insertText: catalogInsertText(fk.target.table, schema),
+  };
+}
+
+/** Catalog root-row item — kind-aware; unknown kinds are skipped. */
+function catalogRootItem(row: CatalogRootRow): ConsoleCompletionItem[] {
+  const base = { label: row.name, insertText: catalogInsertText(row.name, row.schema) };
+  switch (row.kind) {
+    case "view":
+      return [{ ...base, kind: "table", detail: `view · ${row.schema}` }];
+    case "routine":
+      return [{ ...base, kind: "function", detail: `${row.routineKind} · ${row.schema}` }];
+    case "sequence":
+      return [{ ...base, kind: "constant", detail: `${row.dataType} · ${row.schema}` }];
+    default:
+      return [];
   }
 }

@@ -125,7 +125,7 @@ export interface ResultsPanelOptions {
    * any user interaction. extension.ts wires this to
    * `mgr.getActiveSchema(mgr.getActive()?.id)` + the active id. Optional
    * so unit tests keep compiling — without it the chip shows the
-   * hardcoded `$(symbol-namespace) default` placeholder until the first
+   * hardcoded "Schema: default" placeholder until the first
    * store/connection event.
    */
   initialActiveSchema?: () => {

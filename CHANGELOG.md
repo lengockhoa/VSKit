@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.56.0] — 2026-12-24
+
+- **SQL Console now uses the Monaco editor**, the editor inside VS Code: SQL colours, line numbers, bracket matching and auto-close, find/replace, multi-cursor, comment toggle, folding, and undo that survives switching tabs. It follows the VS Code theme (live) and editor font settings. Run, Format and Save as SQL file are in the right-click menu; `Shift+Alt+F` formats.
+- **Suggestions while typing**: keywords, schemas, tables, views, functions, and the columns of the tables used in the current statement, aliases included (`o.` lists the columns of `orders o`). SQL files get the same improvement.
+- Fixed: the results grid could show the previous run's column header with `NULL` values when a new query returned the same number of columns (for example `select 55 as total` after `select id …`).
+- Fixed: a query that had just run was missing from ArrowUp history until the console was refreshed, and the History pane was visible before being opened.
+- Fixed: a late update from the extension could overwrite text typed in the meantime.
+- The package grows because the editor is bundled; nothing is downloaded at runtime.
+
 ## [1.55.21] — 2026-12-24
 
 - **Cmd/Ctrl+C in the results grid copies in the selected format.** Select one cell, a range of cells, or checked rows, and the copy follows the toolbar format (tsv / csv / json / xml / sql-*) and the Header checkbox. Default stays tsv. Changing the format no longer drops the selected cells, and the shortcut works right after picking a format.

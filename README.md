@@ -34,13 +34,13 @@ Download the `vskit-<version>.vsix` asset from the
 macOS / Linux:
 
 ```bash
-code --install-extension ~/Downloads/vskit-1.55.21.vsix
+code --install-extension ~/Downloads/vskit-1.56.0.vsix
 ```
 
 Windows (PowerShell):
 
 ```powershell
-code --install-extension "$HOME\Downloads\vskit-1.55.21.vsix"
+code --install-extension "$HOME\Downloads\vskit-1.56.0.vsix"
 ```
 
 GUI: **Extensions view** (`Cmd+Shift+X` / `Ctrl+Shift+X`) → **…** menu → **Install from VSIX…** → pick the
@@ -137,7 +137,7 @@ Full user guide (Vietnamese): `docs/vskit-user-guide.md`. Covers connection setu
   - **Copy Create Query**: introspect a table then re-emit `CREATE TABLE` (same generator as the form) — copy to clipboard.
   - **Generate Sample Data…**: insert N rows of `INSERT … VALUES` per column type (int/varchar/date/uuid/json) — opens in an untitled SQL tab so you can review/edit before running.
   - **Analyze / Vacuum**: send `ANALYZE` / `VACUUM` (PostgreSQL-only) to refresh planner stats / clean up dead tuples; the button is hidden for MySQL/MSSQL.
-- **SQL Console (1.7.0)**: run `VSKit: Open Console` from the Command Palette — a DataGrip-style scratchpad panel for ad-hoc SQL that can be closed when done. Run (button, Cmd/Ctrl+Enter, or right-click) sends the entire buffer through the exact same editor pipeline (danger-confirm → keyword qualify) and results show in the existing **VSKit Results** editor tab; right-click → **Save as SQL file** (or Save button) writes the buffer to a `.sql` file with a suggested name like `console_YYYYMMDD_HHMMSS.sql`. Closing/reopening the console always starts empty — keep content with Save/Copy.
+- **SQL Console (1.7.0)**: run `VSKit: Open Console` from the Command Palette — a DataGrip-style scratchpad panel for ad-hoc SQL that can be closed when done. Run (button, Cmd/Ctrl+Enter, or right-click) sends the selected text, or the entire buffer when nothing is selected, through the exact same editor pipeline (danger-confirm → keyword qualify) and results show in the existing **VSKit Results** editor tab; right-click → **Save as SQL file** (or Save button) writes the buffer to a `.sql` file with a suggested name like `console_YYYYMMDD_HHMMSS.sql`. The editor is Monaco, the one VS Code itself uses: SQL colours, line numbers, bracket matching, find/replace, multi-cursor, comment toggle, folding, and suggestions for keywords, tables, and the columns of the tables in the current statement (aliases included). It follows the VS Code theme and editor font settings. Drafts are restored per connection until **Clear drafts**.
 - **AI Settings (1.5.x)**: run `VSKit: Open AI Settings…` from the Command Palette to open a form configuring an OpenAI-compatible backend (baseUrl, method `responses`/`chat/completions`, timeout, maxSteps, model id for 2 roles `work` (vision) + `smart`, apiKey). The **Test** button smoke-fires a small completion to verify the endpoint is actually alive before the agent uses it.
 - **AI Chat & DB tools (1.5.x)**: chat panel `VSKit: AI Chat` from the Command Palette — multi-turn with an agent loop. Base tools: `list_tables`, `describe_table`, `run_sql`, `export_structure` (PostgreSQL); policy-gated tools add row samples/counts, read-only query helpers, analysis, and `plan_change` (see [AI](#ai)). All database tools are exposed only for an active PostgreSQL connection. **Read-only promise**: the `run_sql` tool only accepts `SELECT` / `SHOW` / `EXPLAIN` / `WITH … SELECT` (clean CTEs). Any `INSERT` / `UPDATE` / `DELETE` / `DROP` / `TRUNCATE` / `MERGE` / `INTO` / writable CTE is rejected by the tool on the spot with a specific reason — `adapter.runQuery` never sees DML/DDL. Multi-statement input is also rejected. When `VSKit: Open AI Settings…` hasn't been run yet, the `VSKit: AI Chat` command shows an info "Configure AI settings first" and opens the settings form for you.
 
@@ -247,11 +247,11 @@ Build and package:
 ```bash
 bash scripts/build.sh
 # Artifact naming convention: `dist/vskit-<version>.vsix`.
-# Current grid copy-format package (1.55.21): `dist/vskit-1.55.21.vsix`.
+# Current Monaco SQL Console package (1.56.0): `dist/vskit-1.56.0.vsix`.
 ```
 
 VSIX packaging supports local testing and GitHub release distribution. The current
-artifact is `dist/vskit-1.55.21.vsix` (GitHub release `v1.55.21`). Marketplace publication remains paused.
+artifact is `dist/vskit-1.56.0.vsix` (GitHub release `v1.56.0`). Marketplace publication remains paused.
 
 See `docs/RELEASE.md` for package verification, release steps, and current limitations.
 ---

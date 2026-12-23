@@ -28,6 +28,7 @@ import {
   newTabId,
   parseConsoleDraftSnapshot,
   suggestSaveFileName,
+  type ConsoleCompletionItem,
   type ConsoleDraftSnapshot,
   type ConsoleHostToWebviewMessage,
   type ConsoleTabState,
@@ -45,6 +46,8 @@ export interface ConsoleTabSpec {
   id: string;
   name: string;
   buffer: string;
+  /** Last `updateBuffer.revision` this buffer came from (see the webview). */
+  revision?: number;
 }
 
 export interface ConsolePanelOptions {
@@ -81,6 +84,14 @@ export interface ConsolePanelOptions {
     schemaFingerprint: string;
     signal: AbortSignal;
   }) => Promise<string | null>;
+  /**
+   * Schema-aware completion list for the Console editor (tables, columns, …).
+   * extension.ts wires this to the SqlCompletionProvider SQL files use.
+   */
+  onComplete?: (
+    documentText: string,
+    cursorOffset: number,
+  ) => Promise<ConsoleCompletionItem[]>;
   /**
    * ARP-08 TASK-ARP08-002 — Optional Memento for draft persistence. When
    * present, tab buffers are debounced-persisted on `updateBuffer`, flushed
@@ -520,6 +531,7 @@ export class ConsolePanel {
         id: t.id,
         name: t.name,
         buffer: t.buffer,
+        revision: t.revision,
         active: t.id === this.activeTabId,
       })),
       activeTabId: this.activeTabId,
@@ -613,8 +625,11 @@ export class ConsolePanel {
         // draft flush can never trigger a webview render loop (PLAN §3).
         // Unknown tabId → setBuffer no-ops, so nothing is dirty and no
         // persist is scheduled.
-        if (this.tabById(msg.tabId)) {
+        {
+          const tab = this.tabById(msg.tabId);
+          if (!tab) return;
           this.setBuffer(msg.tabId, msg.buffer);
+          tab.revision = msg.revision;
           this.scheduleDraftPersist();
         }
         return;
@@ -624,6 +639,13 @@ export class ConsolePanel {
       case "requestAutocomplete":
         void this.handleAutocompleteRequest(
           msg.tabId,
+          msg.requestId,
+          msg.cursorOffset,
+          msg.documentText,
+        );
+        return;
+      case "requestCompletions":
+        await this.handleCompletionRequest(
           msg.requestId,
           msg.cursorOffset,
           msg.documentText,
@@ -825,6 +847,22 @@ export class ConsolePanel {
     await this.panel.webview.postMessage(msg);
   }
 
+  /** Always answers, so the editor's list never waits on a lost request. */
+  private async handleCompletionRequest(
+    requestId: string,
+    cursorOffset: number,
+    documentText: string,
+  ): Promise<void> {
+    let items: ConsoleCompletionItem[] = [];
+    try {
+      items = (await this.options.onComplete?.(documentText, cursorOffset)) ?? [];
+    } catch {
+      // Completion never interrupts typing with an error.
+    }
+    const msg: ConsoleHostToWebviewMessage = { type: "completionsResult", requestId, items };
+    await this.panel?.webview.postMessage(msg);
+  }
+
   private pushHistory(sql: string): void {
     const trimmed = sql.trim();
     if (!trimmed) return;
@@ -835,6 +873,8 @@ export class ConsolePanel {
       this.history.length = CONSOLE_HISTORY_CAP;
     }
     void this.memento?.update(CONSOLE_HISTORY_KEY, [...this.history]);
+    // ArrowUp in the editor recalls from the webview's copy of this list.
+    void this.postHistoryList();
   }
 
   private async postHistoryList(): Promise<void> {
@@ -867,17 +907,17 @@ export class ConsolePanel {
   }
 
   private buildHtml(webview: vscode.Webview): string {
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "consolePanel.js"),
-    );
-    const styleUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(this.extensionUri, "dist", "webview.css"),
-    );
+    const distUri = (file: string): vscode.Uri =>
+      webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, "dist", file));
     const cspSource = webview.cspSource;
     const csp = [
       `default-src 'none'`,
       `style-src ${cspSource} 'unsafe-inline'`,
       `script-src ${cspSource}`,
+      // Monaco: icon font, plus a worker started from a blob of its script.
+      `font-src ${cspSource}`,
+      `connect-src ${cspSource}`,
+      `worker-src blob:`,
     ].join("; ");
     return `<!DOCTYPE html>
 <html lang="en">
@@ -885,12 +925,13 @@ export class ConsolePanel {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="${styleUri}" />
+  <link rel="stylesheet" href="${distUri("consolePanel.css")}" />
+  <link rel="stylesheet" href="${distUri("webview.css")}" />
   <title>VSKit Console</title>
 </head>
 <body class="VSKit-console-body">
-  <div id="VSKit-root" class="VSKit-console"></div>
-  <script src="${scriptUri}"></script>
+  <div id="VSKit-root" class="VSKit-console" data-editor-worker="${distUri("consoleEditorWorker.js")}"></div>
+  <script src="${distUri("consolePanel.js")}"></script>
 </body>
 </html>`;
   }

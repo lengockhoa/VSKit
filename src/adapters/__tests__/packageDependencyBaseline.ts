@@ -21,6 +21,7 @@ export const PACKAGE_DEPENDENCY_BASELINE: Required<DependencyManifest> = {
     "@vscode/vsce": "^3.0.0",
     esbuild: "^0.24.0",
     jsdom: "^29.1.1",
+    "monaco-editor": "^0.58.0",
     typescript: "^5.4.5",
     vitest: "^1.6.0",
   },

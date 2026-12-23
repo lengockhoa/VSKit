@@ -85,6 +85,7 @@ function makeProvider(
   hasConnection = true,
   resolver?: CatalogResolver,
   isPostgres = true,
+  activeSchema?: string,
 ): SqlCompletionProvider {
   const cache = new SchemaCache(adapterProvider);
   return new SqlCompletionProvider({
@@ -92,13 +93,15 @@ function makeProvider(
     catalog: resolver ?? emptyCatalogResolver,
     isPostgres: () => isPostgres,
     hasConnection: () => hasConnection,
+    activeSchema: () => activeSchema,
   });
 }
 
 function doc(text: string): vscode.TextDocument {
   return {
     languageId: "sql",
-    lineAt: (_line: number) => ({ text }),
+    getText: () => text,
+    offsetAt: (position: vscode.Position) => position.character,
   } as unknown as vscode.TextDocument;
 }
 
@@ -318,5 +321,70 @@ describe("SqlCompletionProvider — TASK-008 §Test Cases", () => {
     expect(fkItem?.kind).toBe(vscode.CompletionItemKind.Class);
     expect(fkItem?.insertText).toBe("archive.archived_orders");
     expect(fkItem?.detail).toBe("archive");
+  });
+});
+
+describe("SqlCompletionProvider — statement-aware suggestions", () => {
+  const COLUMNS: Record<string, string[]> = {
+    "public.users": ["id", "email"], "public.orders": ["id", "total"], "public.v_sales": ["month"],
+    "sales.orders": ["region"],
+  };
+  const view: CatalogRootRow = { kind: "view", name: "v_sales", schema: "public" } as CatalogRootRow;
+  /** Labels offered at the `|` in `sql`; `kind` keeps one kind only. */
+  async function labels(sql: string, kind?: string, activeSchema?: string): Promise<string[]> {
+    const { adapter, listTables, listColumns } = makeAdapter();
+    listTables.mockImplementation(async (schema?: string) =>
+      [{ name: "orders", schema: "sales" }, ...ALL_TABLES].filter((t) => !schema || t.schema === schema));
+    listColumns.mockImplementation(async (table: string, schema = "public") => {
+      const names = COLUMNS[`${schema}.${table}`];
+      if (!names) throw new Error("no such relation");
+      return names.map((name) => ({ name, dataType: "text", nullable: true }));
+    });
+    const provider = makeProvider(() => adapter, true, {
+      ...emptyCatalogResolver, listRootRows: async () => [view],
+    }, true, activeSchema);
+    const offset = sql.indexOf("|");
+    const items = await provider.completeAt(sql.replace("|", ""), offset);
+    return items.filter((i) => !kind || i.kind === kind).map((i) => i.label);
+  }
+
+  it.each([
+    ["alias", "SELECT u.| FROM users u", ["id", "email"]],
+    ["partial word after the dot", "SELECT u.em| FROM users AS u", ["id", "email"]],
+    ["quoted table on an earlier line", 'SELECT *\nFROM "users" x\nWHERE x.|', ["id", "email"]],
+    ["schema-qualified table", "SELECT * FROM sales.orders.|", ["region"]],
+    ["alias of a schema-qualified table", "SELECT o.| FROM sales.orders o", ["region"]],
+    ["view", "SELECT v.| FROM v_sales v", ["month"]],
+    ["alias of this statement, not the previous one", "SELECT 1 FROM orders a; SELECT a.| FROM users a", ["id", "email"]],
+  ])("columns after a dot: %s", async (_name, sql, expected) => {
+    expect(await labels(sql)).toEqual(expected);
+  });
+
+  it("offers each column of the statement's tables once, without a qualifier", async () => {
+    expect(await labels("SELECT | FROM users u JOIN orders o ON true", "column")).toEqual(["id", "email", "total"]);
+    expect(await labels("SELECT m| FROM v_sales", "column")).toEqual(["month"]);
+  });
+
+  it("an unqualified table is the one in the picked schema, else in the default one", async () => {
+    expect(await labels("SELECT o.| FROM orders o")).toEqual(["id", "total"]);
+    expect(await labels("SELECT o.| FROM orders o", undefined, "sales")).toEqual(["region"]);
+    expect(await labels("SELECT | FROM orders", "column", "sales")).toEqual(["region"]);
+    expect(await labels("SELECT o.| FROM public.orders o", undefined, "sales")).toEqual(["id", "total"]);
+  });
+
+  it("a long literal on the caret's line does not block the extension host", async () => {
+    const started = performance.now();
+    expect(await labels(`SELECT '${"a".repeat(90_000)}' AS a, em| FROM users`, "column")).toEqual(["email"]);
+    // The unbounded regexes needed over ten seconds here.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("offers no columns where a table name belongs", async () => {
+    expect(await labels("SELECT * FROM users JOIN |", "column")).toEqual([]);
+    expect(await labels("SELECT * FROM users JOIN |", "table")).toContain("orders");
+  });
+
+  it("an unreadable table does not hide the rest", async () => {
+    expect(await labels("SELECT | FROM missing, users", "column")).toEqual(["id", "email"]);
   });
 });
