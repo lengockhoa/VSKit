@@ -2,9 +2,11 @@
 
 ## Current distribution status
 
-GitHub releases `v1.55.6` through `v1.56.0` retain their VSIX assets. Marketplace publication is paused.
+GitHub releases `v1.55.6` through `v1.57.0` retain their VSIX assets. Marketplace publication is paused.
 
-The current package is GitHub release `v1.56.0`: `dist/vskit-1.56.0.vsix` (3,516,770 bytes; SHA-256 `b45342592aca4d001dc3550d3ea1bc3abc55fd3610068f012b1b1edc11892290`). Its manifest confirms `lengockhoa.vskit` `1.56.0`. The SQL Console uses the Monaco editor. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.56.0
+The current package is GitHub release `v1.57.0`: `dist/vskit-1.57.0.vsix` (3,525,904 bytes; SHA-256 `7ab643dca6b8ece571a75bbb8ccb5f0b0e95fa7b856b73c3f0210e9f5153a5d3`). Its manifest confirms `lengockhoa.vskit` `1.57.0`. SQL Updates export, security and value fixes. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.57.0
+
+Previous package: `v1.56.0` (3,516,770 bytes; SHA-256 `b45342592aca4d001dc3550d3ea1bc3abc55fd3610068f012b1b1edc11892290`) — the SQL Console uses the Monaco editor. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.56.0
 
 Previous package: `v1.55.21` (2,288,877 bytes; SHA-256 `62664fa6591bb109e097c6add454a822b1d0e0fe26b92fdeda894603ed40ab28`) — grid copy follows the selected format, Cmd/Ctrl+N adds a row. Release page: https://github.com/lengockhoa/VSKit/releases/tag/v1.55.21
 
@@ -31,14 +33,14 @@ From the repository root, the build script runs the checks in dependency order
 bash scripts/build.sh
 ```
 
-With the current manifest version `1.56.0`, the expected local artifact is
-`dist/vskit-1.56.0.vsix`. Packaging itself does not publish it.
+With the current manifest version `1.57.0`, the expected local artifact is
+`dist/vskit-1.57.0.vsix`. Packaging itself does not publish it.
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.56.0.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.57.0.vsix"
 ```
 
-The package identity is `lengockhoa.vskit`; the package name is lowercase `vskit`. The current `dist/vskit-1.56.0.vsix` is published on GitHub release `v1.56.0`. Marketplace listing availability remains unverified; publication is paused.
+The package identity is `lengockhoa.vskit`; the package name is lowercase `vskit`. The current `dist/vskit-1.57.0.vsix` is published on GitHub release `v1.57.0`. Marketplace listing availability remains unverified; publication is paused.
 
 ## Version policy during this conversion
 

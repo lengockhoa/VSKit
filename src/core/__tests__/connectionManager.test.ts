@@ -110,7 +110,7 @@ function makeFakeStatusBarItem() {
 }
 
 vi.mock("vscode", () => {
-  const EventEmitterMock = vi.fn(() => {
+  const EventEmitterMock = vi.fn(function () {
     if (!mockEmitters) mockEmitters = [];
     const e = new FakeEventEmitter<unknown>();
     mockEmitters.push(e);
@@ -390,7 +390,7 @@ describe("ConnectionManager — EventEmitter onDidChangeActive", () => {
   });
 });
 // DBX-05 TASK-DBX05-003 — read-only + tunnel wiring.
-import { ConnectionManager, type ConnectionRecoveryStatus, DEFAULT_RECOVERY_DELAY_MS } from "../connectionManager";
+import { type ConnectionRecoveryStatus, DEFAULT_RECOVERY_DELAY_MS } from "../connectionManager";
 import { SshTunnelManager } from "../sshTunnelManager";
 import type { TunnelExit, TunnelExitSubscription } from "../sshTunnelManager";
 import { ReadOnlyViolation } from "../readOnlyIntent";

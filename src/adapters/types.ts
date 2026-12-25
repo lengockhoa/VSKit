@@ -49,6 +49,9 @@ export interface ColumnInfo {
   dataType: string;
   nullable: boolean;
   isPrimaryKey?: boolean;
+  /** The database fills this column in itself: `computed` can never be
+   *  written, `identity` can be inserted (with permission) but not updated. */
+  generated?: "computed" | "identity";
 }
 
 /**

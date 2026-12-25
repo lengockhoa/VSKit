@@ -43,7 +43,7 @@ class FakeMemento {
 }
 
 vi.mock("vscode", () => ({
-  EventEmitter: vi.fn(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
 }));
 
 import { ActiveSchemaStore } from "../activeSchemaStore";

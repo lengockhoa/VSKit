@@ -99,7 +99,7 @@ const state = {
 
 vi.mock("vscode", () => {
   return {
-    EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+    EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     window: {
       showInformationMessage: vi.fn().mockResolvedValue(undefined),
@@ -288,20 +288,18 @@ vi.mock("vscode", () => {
     // TASK-STOPERR-003 — statementErrorMarks builds Range/Diagnostic/ThemeColor
     // objects. Range captures its endpoints so tests can assert the marked
     // range equals the failing statement's document offsets.
-    Range: vi.fn().mockImplementation((start: unknown, end: unknown) => ({
+    Range: vi.fn(function (start: unknown, end: unknown) { return {
       start,
       end,
-    })),
-    Diagnostic: vi.fn().mockImplementation(
-      (range: unknown, message: unknown, severity: unknown) => ({
+    }; }),
+    Diagnostic: vi.fn(function (range: unknown, message: unknown, severity: unknown) { return {
         range,
         message,
         severity,
         source: undefined as string | undefined,
-      }),
-    ),
+    }; }),
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
-    ThemeColor: vi.fn().mockImplementation((id: string) => ({ id })),
+    ThemeColor: vi.fn(function (id: string) { return { id }; }),
     OverviewRulerLane: { Left: 1, Center: 2, Right: 4, Full: 7 },
     SnippetString: vi.fn((text: string) => ({ value: text })),
     ViewColumn: { Beside: 2 },
@@ -329,16 +327,16 @@ vi.mock("vscode", () => {
       // can override to simulate a failure path.
       openExternal: vi.fn(async () => true),
     },
-    Selection: vi.fn().mockImplementation((start: unknown, end: unknown) => ({
+    Selection: vi.fn(function (start: unknown, end: unknown) { return {
       start,
       end,
       active: end,
       isEmpty: false,
-    })),
-    Position: vi.fn().mockImplementation((line: number, character: number) => ({
+    }; }),
+    Position: vi.fn(function (line: number, character: number) { return {
       line,
       character,
-    })),
+    }; }),
     Terminal: class {},
   };
 });
@@ -4499,9 +4497,9 @@ describe("TASK-ARP07-004 — successful-DDL cache invalidation seam", () => {
     // `invalidate()` is the spy. The constructor is irrelevant to the seam;
     // the only call the seam makes is `invalidate()`.
     vi.doMock("./ui/schemaCache", () => {
-      const SchemaCache = vi.fn().mockImplementation(() => ({
+      const SchemaCache = vi.fn(function () { return {
         invalidate: schemaCacheSpy,
-      }));
+      }; });
       return { SchemaCache };
     });
     // Replace `./ai/schemaContextCache` — extension.ts imports

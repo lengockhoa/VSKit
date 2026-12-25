@@ -409,4 +409,21 @@ describe("ResultsPanel error integration — TASK-UX2-004", () => {
       statusBar.setErrorBadge.mock.calls.every((args) => args[0] === null),
     ).toBe(true);
   });
+
+  it("case 5 — each result remembers the connection and schema it started on", async () => {
+    let schema = "sales";
+    const adapter = makeAdapter(async () => {
+      schema = "other"; // the user switches while the query runs
+      return okResult(["n"], [[1]]);
+    });
+    const mgr = makeMgr({ adapterOrThrow: adapter });
+    (mgr as unknown as { getActiveSchema: () => string }).getActiveSchema = () => schema;
+    const active = mgr.getActive()!;
+    const runner = new QueryRunner(async () => adapter);
+    const run = () => runStatements(mgr, runner, makePanel(runner), makeStatusBar(), [stmt("SELECT 1", 0, 8)]);
+    await run();
+    await run();
+    const at = (s: string) => ({ connectionId: active.id, driver: active.driver, schema: s });
+    expect(runner.getResults().map((r) => r.origin)).toEqual([at("sales"), at("other")]);
+  });
 });

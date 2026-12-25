@@ -6,6 +6,7 @@ import {
   type PgColumnRow,
   type PgConstraintRow,
 } from "../ddl/pgIntrospect";
+import { generateCreateTable } from "../ddl/createTable";
 import type { ColumnSpec,
 KeySpec } from "../ddl/createTable";
 
@@ -148,7 +149,7 @@ describe("rowsToSpec", () => {
     const fk = findKey(spec.keys, "foreignKey");
     expect(fk.name).toBe("fk_users_dept");
     expect(fk.columns).toEqual(["dept_id"]);
-    expect(fk.references.table).toBe("departments");
+    expect(fk.references.table).toBe("hr.departments"); // another schema: must not become public
     expect(fk.references.columns).toEqual(["id"]);
 
     const ck = findKey(spec.keys, "check");
@@ -212,6 +213,17 @@ describe("rowsToSpec", () => {
     );
     const ck2 = findKey(r2.keys, "check");
     expect(ck2.expr).toBe("(a > 0) AND (b < 9)");
+  });
+
+  it.each([
+    ['public."OrderItems"', "OrderItems", '"public"."OrderItems"'],
+    ['"Sales"."OrderItems"', "Sales.OrderItems", '"Sales"."OrderItems"'],
+  ])("FK target %s renders as valid DDL", (confrelidname, name, sql) => {
+    const spec = rowsToSpec("public", "t",
+      [{ column_name: "a", format_type: "int", is_nullable: "NO", column_default: null }],
+      [{ conname: "fk", contype: "f", conkey: [1], confrelidname, confkeycols: ["id"], consrc: "" }]);
+    expect(findKey(spec.keys, "foreignKey").references.table).toBe(name);
+    expect(generateCreateTable(spec)).toContain(`REFERENCES ${sql} ("id")`);
   });
 
   it("null default → no default key on column", () => {

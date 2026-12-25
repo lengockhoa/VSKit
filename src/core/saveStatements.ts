@@ -5,7 +5,7 @@
 // Fix Round 1 — INLINE LITERAL contract (option B per reviewer's plan).
 //
 // After Fix R1 the build emits complete SQL with values inlined via the
-// portable sqlLiteral (single-quote doubling, NO backslash escaping).
+// dialect-aware sqlLiteral (src/core/sqlLiteral.ts).
 // The aggregate `parameters[]` field has been REMOVED — no driver-side
 // substitution is needed and the `?` / `$N` placeholders are gone. The
 // output SQL can be shipped straight to `adapter.runQuery(sql)` and works
@@ -25,7 +25,7 @@
 //     mssql bracket) — already a dialect concern in v1.
 //
 // Pure-logic, no DOM, no vscode, no DB driver.
-import { sqlLiteral } from "../ui/resultsGridModel";
+import { sqlLiteral } from "./sqlLiteral";
 
 /** Database dialect (mirrors the WebviewMessage contract / DBA driver). */
 export type Dialect = "postgres" | "mysql" | "mssql";
@@ -87,6 +87,9 @@ export interface SaveStatementsOptions {
   /** Schema parsed from the query's FROM clause (A8). Absent ⇒ emit
    *  `"table"` unqualified, matching today's behavior. */
   schema?: string;
+  /** Declared type per column position, when known: tells byte strings
+   *  (`0x…`) and JSON columns apart from plain text. */
+  columnTypes?: Readonly<Record<string, string>>;
 }
 
 /** Successful build — `statements` are pushed in execution order; the
@@ -188,30 +191,32 @@ function skipWs(sql: string, i: number): number {
 function readIdent(
   sql: string,
   i: number,
+  dialect?: Dialect,
 ): { name: string; end: number } | null {
   if (i >= sql.length) return null;
   const ch = sql[i];
-  if (ch === "[") {
-    const close = sql.indexOf("]", i + 1);
-    if (close < 0) return null;
-    return { name: sql.substring(i + 1, close), end: close + 1 };
-  }
-  if (ch === "`") {
-    const close = sql.indexOf("`", i + 1);
-    if (close < 0) return null;
-    return { name: sql.substring(i + 1, close), end: close + 1 };
-  }
-  if (ch === '"') {
-    const close = sql.indexOf('"', i + 1);
-    if (close < 0) return null;
-    return { name: sql.substring(i + 1, close), end: close + 1 };
+  if (ch === "[" || ch === "`" || ch === '"') {
+    const close = ch === "[" ? "]" : ch;
+    let name = "";
+    for (let j = i + 1; j < sql.length; j++) {
+      if (sql[j] === close) {
+        // A doubled closing quote is one literal character of the name.
+        if (sql[j + 1] !== close) return { name, end: j + 1 };
+        j++;
+      }
+      name += sql[j];
+    }
+    return null;
   }
   let j = i;
   while (j < sql.length && !/[\s(),;.]/.test(sql[j])) {
     j++;
   }
   if (j === i) return null;
-  return { name: sql.substring(i, j), end: j };
+  const name = sql.substring(i, j);
+  // PostgreSQL folds an unquoted name: `FROM Users` reads table `users`,
+  // while the quoted `"Users"` we would write back is a different one.
+  return { name: dialect === "postgres" ? name.toLowerCase() : name, end: j };
 }
 
 function isKeyword(sql: string, i: number, kw: string): boolean {
@@ -231,7 +236,10 @@ function isKeyword(sql: string, i: number, kw: string): boolean {
  *  worst case). This single forward pass jumps straight past each
  *  string/comment region instead of re-deriving "am I inside one?" from
  *  scratch every time, so the whole scan is O(n). */
-export function parseFromClause(sql: string): ParsedFrom | null {
+export function parseFromClause(
+  sql: string,
+  dialect?: Dialect,
+): ParsedFrom | null {
   const lower = sql.toLowerCase();
   type Kw = "from" | "into" | "update";
   const candidates: Array<{ idx: number; key: Kw }> = [];
@@ -293,15 +301,16 @@ export function parseFromClause(sql: string): ParsedFrom | null {
   if (candidates.length === 0) return null;
   const first = candidates[0];
   const identStart = skipWs(sql, first.idx + first.key.length);
-  const ident = readIdent(sql, identStart);
+  const ident = readIdent(sql, identStart, dialect);
   if (!ident) return null;
-  // Optionally read schema-qualified `.<ident>`.
-  if (sql[ident.end] === ".") {
-    const second = readIdent(sql, ident.end + 1);
-    if (!second) return { table: ident.name };
-    return { schema: ident.name, table: second.name };
-  }
-  return { table: ident.name };
+  // Optionally read schema-qualified `.<ident>`; blanks may surround the dot.
+  const dot = skipWs(sql, ident.end);
+  if (sql[dot] !== ".") return { table: ident.name };
+  const second = readIdent(sql, skipWs(sql, dot + 1), dialect);
+  // `db..table` and `db.schema.table` live in another database: reading them
+  // as schema.table would write to the wrong place.
+  if (!second || sql[skipWs(sql, second.end)] === ".") return null;
+  return { schema: ident.name, table: second.name };
 }
 
 // ---- public fn ------------------------------------------------------------
@@ -380,6 +389,8 @@ export function buildSaveStatements(
 
   const colIdx = new Map<string, number>();
   for (let i = 0; i < columns.length; i++) colIdx.set(columns[i], i);
+  const literal = (value: unknown, col: number): string =>
+    sqlLiteral(value, dialect, options.columnTypes?.[String(col)]);
 
   // Finding 1 (review fix round, cycle T) — Add Row silently discarded every
   // value the user typed. onCellValueChangedHandler records an ordinary
@@ -428,11 +439,11 @@ export function buildSaveStatements(
     // server applies its own DEFAULT instead of receiving `''`/`NULL`. If
     // every column is untouched, emit bare `DEFAULT VALUES`.
     const insertCols: string[] = [];
-    const insertVals: unknown[] = [];
+    const insertVals: string[] = [];
     for (let i = 0; i < columns.length; i++) {
       if (isDefaultValueMarker(values[i])) continue;
       insertCols.push(columns[i]);
-      insertVals.push(values[i]);
+      insertVals.push(literal(values[i], i));
     }
     if (insertCols.length === 0) {
       // Review Finding 3(b), fix round 2: a completely empty Add Row on a
@@ -462,7 +473,7 @@ export function buildSaveStatements(
       const colList = insertCols
         .map((c) => quoteIdent(c, dialect))
         .join(", ");
-      const valueList = insertVals.map((v) => sqlLiteral(v)).join(", ");
+      const valueList = insertVals.join(", ");
       statements.push(
         `INSERT INTO ${qTable} (${colList}) VALUES (${valueList})`,
       );
@@ -482,7 +493,7 @@ export function buildSaveStatements(
           skippedRows.push({ rowId: delRowId, reason });
         } else {
           statements.push(
-            `DELETE FROM ${qTable} WHERE ctid=${sqlLiteral(ctid)}`,
+            `DELETE FROM ${qTable} WHERE ctid=${sqlLiteral(ctid, dialect)}`,
           );
           warnings.push(
             `delete row ${delRowId}: postgres no-PK fallback used (ctid) — not safe under concurrent writes`,
@@ -529,7 +540,7 @@ export function buildSaveStatements(
         break;
       }
       whereParts.push(
-        `${quoteIdent(pk, dialect)}=${sqlLiteral(pkVal)}`,
+        `${quoteIdent(pk, dialect)}=${literal(pkVal, ci)}`,
       );
     }
     if (whereOk) {
@@ -600,7 +611,7 @@ export function buildSaveStatements(
     if (insertRowIds.has(rowId)) continue;
 
     const cols: string[] = [];
-    const vals: unknown[] = [];
+    const vals: string[] = [];
     for (const e of rowEdits
       .slice()
       .sort((a, b) => a.colIndex - b.colIndex)) {
@@ -617,7 +628,7 @@ export function buildSaveStatements(
         continue;
       }
       cols.push(c);
-      vals.push(e.value);
+      vals.push(literal(e.value, e.colIndex));
     }
     if (cols.length === 0) {
       // Whole row dropped — every edit targeted an unknown col index.
@@ -638,7 +649,7 @@ export function buildSaveStatements(
         const c = cols[i];
         if (pkSet.has(c)) continue; // never UPDATE PK column.
         setParts.push(
-          `${quoteIdent(c, dialect)}=${sqlLiteral(vals[i])}`,
+          `${quoteIdent(c, dialect)}=${vals[i]}`,
         );
       }
       if (setParts.length === 0) {
@@ -683,7 +694,7 @@ export function buildSaveStatements(
           break;
         }
         whereParts.push(
-          `${quoteIdent(pk, dialect)}=${sqlLiteral(pkVal)}`,
+          `${quoteIdent(pk, dialect)}=${literal(pkVal, i)}`,
         );
       }
       if (!whereOk) {
@@ -705,10 +716,10 @@ export function buildSaveStatements(
       const setParts: string[] = [];
       for (let i = 0; i < cols.length; i++) {
         setParts.push(
-          `${quoteIdent(cols[i], dialect)}=${sqlLiteral(vals[i])}`,
+          `${quoteIdent(cols[i], dialect)}=${vals[i]}`,
         );
       }
-      const whereClause = `ctid=${sqlLiteral(ctid)}`;
+      const whereClause = `ctid=${sqlLiteral(ctid, dialect)}`;
       statements.push(
         `UPDATE ${qTable} SET ${setParts.join(", ")} WHERE ${whereClause}`,
       );

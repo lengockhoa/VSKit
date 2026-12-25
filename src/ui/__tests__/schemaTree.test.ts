@@ -49,7 +49,7 @@ vi.mock("vscode", () => {
     return this;
   } as unknown as { new (label: string, collapsible: unknown): unknown };
   return {
-    EventEmitter: vi.fn(() => {
+    EventEmitter: vi.fn(function () {
       const e = new FakeEventEmitter<unknown>();
       state.emitters.push(e);
       return e;

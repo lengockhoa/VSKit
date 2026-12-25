@@ -84,7 +84,7 @@ vi.mock("vscode", () => ({
     })),
   },
   ViewColumn: { Active: 1 },
-  EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
 }));
 
 // ----- agent mock (mirrors aiChatPanel.test.ts) ----------------------------

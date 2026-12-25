@@ -83,9 +83,9 @@ export interface ScrollControllerOptions {
   readonly reducedMotion?: boolean;
   /** Called on follow-state transitions (mirrors the reducer's
    * `scrollNearBottom`): `near` is true for `following-tail`. */
-  readonly onProximityChange?(near: boolean): void;
+  readonly onProximityChange?: (near: boolean) => void;
   /** Called when the unread count changes. */
-  readonly onUnreadChange?(count: number): void;
+  readonly onUnreadChange?: (count: number) => void;
 }
 
 export interface ScrollController {

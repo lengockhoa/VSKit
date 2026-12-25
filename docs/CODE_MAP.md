@@ -14,6 +14,8 @@
   - `statementParser.ts` — splits SQL by statement (dollar-quote/comment-aware).
   - `dangerousStatement.ts` — `analyzeStatement(sql) → {kind, hasWhere}` (skip `with` CTE prelude + `explain [analyze|analyse|verbose]` prelude), `guardTier → red|amber|none`.
   - `saveStatements.ts` — builds UPDATE/INSERT from cell edits.
+  - `sqlLiteral.ts` — the only place a JS value becomes a SQL literal or an equality predicate, per dialect. Always pass the dialect.
+  - `nodeCompat.ts` — stand-ins for built-ins older VS Code Nodes lack; `esbuild.js` rewrites the calls in `dist/extension.js`.
   - `sslOptions.ts` — SSL config parse.
   - `text.ts` — `truncateAtBoundary(s, cap)`: slice by code point, does NOT split surrogate pairs.
 - `src/ui/` — host-side UI: `resultsPanel.ts` (webview panel + postMessage), `resultsGridModel.ts` (pure: set filter model since v1.5.0), `keysetPaging.ts` (pure: browse-shape gate `assertBrowseShape` + keyset composer `composeKeysetQuery` — cycle Y), `consolePanel.ts` (SQL Console host panel, cycle Z) + `consolePanelMessages.ts` (pure: message contract + suggestSaveFileName), `schemaTree.ts`, `codeLensProvider.ts` (▶ Run, incl. shellscript), `connectionForm.ts` + messages, `statusBar.ts`.

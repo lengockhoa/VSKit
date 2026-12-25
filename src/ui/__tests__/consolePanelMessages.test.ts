@@ -93,12 +93,6 @@ describe("isConsoleToHostMessage — AIC-004 autocomplete variants", () => {
 // No DOM, no VS Code API — the module under test is deliberately pure so the
 // webview bundle can import the same shapes (TASK-002) without vscode imports.
 
-import { describe, it, expect } from "vitest";
-import {
-  isConsoleToHostMessage,
-  suggestSaveFileName,
-} from "../consolePanelMessages";
-
 // ---- #1 — guard accepts a well-formed run message and narrows it ----------
 
 describe("isConsoleToHostMessage — happy path", () => {

@@ -3,6 +3,7 @@
 // no vscode import, no I/O, deterministic output ordering.
 
 import type { TableDetail } from "../../adapters/types";
+import { parseRelationName } from "../ddl/regclass";
 
 export interface ErNode {
   /** "schema.table" — unique node key. */
@@ -80,18 +81,15 @@ export function buildErGraph(input: ErGraphInput): ErGraph {
     const sourceId = `${e.schema}.${e.table}`;
     for (const con of e.detail.constraints) {
       if (con.contype !== "f") continue;
-      const raw = con.confrelidname;
-      if (raw === null) {
+      if (con.confrelidname === null) {
         dropped += 1;
         continue;
       }
-      // pg regclass text output is search_path-qualified: a relation
-      // visible in the path prints WITHOUT the schema prefix. Accept both
-      // "schema.table" and bare "table" (resolvable when unambiguous —
-      // i.e. exactly one captured table bears that bare name).
-      let targetId: string | null = ids.has(raw) ? raw : null;
-      if (targetId === null && !raw.includes(".")) {
-        const matches = input.filter((e) => e.table === raw);
+      // A bare name resolves only when exactly one captured table bears it.
+      const ref = parseRelationName(con.confrelidname);
+      let targetId: string | null = ref.schema === undefined ? null : `${ref.schema}.${ref.table}`;
+      if (targetId === null) {
+        const matches = input.filter((e) => e.table === ref.table);
         if (matches.length === 1) {
           targetId = `${matches[0].schema}.${matches[0].table}`;
         }

@@ -54,6 +54,8 @@ class FakeConnection extends EventEmitter {
   readonly execSql = vi.fn((request: TediousRequest) => {
     this.pending.add(request);
   });
+  /** Statements without parameters go out this way. */
+  readonly execSqlBatch = this.execSql;
   readonly close = vi.fn(() => {
     for (const request of [...this.pending]) {
       this.pending.delete(request);

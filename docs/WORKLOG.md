@@ -2,6 +2,16 @@
 
 Track session-level execution details.
 
+## 2026-12-25 — SQL Updates export, security and value fixes, v1.57.0
+
+- Owner request: fix every vulnerable package and any bug met on the way, and make `sql-updates` produce real `UPDATE` statements. The host now finds the source table and its primary key (`src/ui/exportTarget.ts`) and the grid model writes the statements.
+- Security: on MySQL a value such as `\' OR 1=1 -- ` escaped its literal in grid Save, filters and export, because `sqlLiteral` only doubled quotes. `src/core/sqlLiteral.ts` is now the single, dialect-aware serializer (repro 4 failed / 8 passed before, 12 passed after).
+- SQL Server: every statement ran through `sp_executesql`, so grid Save failed on `BEGIN TRANSACTION` and left it open, and `#temp` tables and `SET` options were lost. Statements without parameters now use `execSqlBatch`; a failed script is rolled back.
+- Values: the three drivers now hand back dates, times, big integers and bytes as text, and rows as arrays, so duplicate column names survive. A Save, filter or export on a result from another connection or schema is refused.
+- Packages: `npm audit` 32 → 0. `tedious` 20 fails on Node 21 and older without `Promise.withResolvers`; `src/core/nodeCompat.ts` supplies it in the bundle. The bundle loads, and all three adapters connect, on Node 16, 18.15, 18, 20 and 22.
+- New integration suites: `exportRoundTrip` and `mssqlSession`. 47 integration tests pass on live databases. Checked in real VS Code on live SQL Server: SQL Updates copy (toolbar and one cell) and grid Save.
+- `bash scripts/build.sh` green: 4,965 passed / 4 skipped. VSIX 3,525,904 bytes, SHA-256 `7ab643dca6b8ece571a75bbb8ccb5f0b0e95fa7b856b73c3f0210e9f5153a5d3`.
+
 ## 2026-12-24 — SQL Console on Monaco, v1.56.0
 
 - Owner request: the SQL Console should feel like a professional editor. The textarea + highlight overlay is replaced by `monaco-editor` 0.58 (devDependency, bundled; worker, codicon font and licence notices ship in `dist/`). Code in `webview/console/`; the shell is built once and host `state` only patches tabs and text.

@@ -22,6 +22,7 @@
 // browser-safe `quoteIdent`, `stripTrailingSemicolon` and queryComposer's
 // composing helpers — the same import set resultsPanel already carries.
 import { parseFromClause, quoteIdent, type Dialect } from "../core/saveStatements";
+import { sqlLiteral } from "../core/sqlLiteral";
 import { stripTrailingSemicolon } from "../core/text";
 import {
   buildOrderByClause,
@@ -541,31 +542,16 @@ function keysetPredicate(
     const conds: string[] = [];
     for (let j = 0; j < pos; j++) {
       conds.push(
-        `${quoteIdent(key[j].column, dialect)} = ${literalForKey(key[j].value)}`,
+        `${quoteIdent(key[j].column, dialect)} = ${sqlLiteral(key[j].value, dialect)}`,
       );
     }
     const cmp = ordered[pos].direction === "DESC" ? "<" : ">";
     conds.push(
-      `${quoteIdent(key[pos].column, dialect)} ${cmp} ${literalForKey(key[pos].value)}`,
+      `${quoteIdent(key[pos].column, dialect)} ${cmp} ${sqlLiteral(key[pos].value, dialect)}`,
     );
     terms.push(`(${conds.join(" AND ")})`);
   }
   return terms.length === 1 ? terms[0] : `(${terms.join(" OR ")})`;
-}
-
-/** Serialize a keyset comparison value. Values come from the host's own
- *  result rows (not user input) and mirror `sqlLiteral`'s escaping posture
- *  (single-quote doubling, no backslash escapes) without importing the
- *  grid model into this pure module. */
-function literalForKey(v: unknown): string {
-  if (typeof v === "number") {
-    if (Number.isNaN(v) || !Number.isFinite(v)) return "NULL";
-    return String(v);
-  }
-  if (typeof v === "bigint") return v.toString();
-  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-  if (v instanceof Date) return `'${v.toISOString().replace(/'/g, "''")}'`;
-  return `'${String(v).replace(/'/g, "''")}'`;
 }
 
 // ---------------------------------------------------------------------------

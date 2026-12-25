@@ -19,6 +19,12 @@ const extensionConfig = {
   format: "cjs",
   target: "node18",
   external: ["vscode"],
+  // tedious calls both; the Node in older VS Code versions has neither.
+  inject: ["src/core/nodeCompat.ts"],
+  define: {
+    "Promise.withResolvers": "promiseWithResolvers",
+    "AbortSignal.any": "abortSignalAny",
+  },
   sourcemap: !minify,
   minify,
   logLevel: "info",
@@ -120,6 +126,26 @@ const schemaFormConfig = {
   minify,
   logLevel: "info",
 };
+/** Monaco ships its own older copy of DOMPurify, out of reach of npm updates.
+ *  Bundle the patched npm package (see "overrides" in package.json) instead,
+ *  and fail the build if a Monaco update moves the file. */
+/** @type {import('esbuild').Plugin} */
+const patchedDompurify = {
+  name: "patched-dompurify",
+  setup(build) {
+    let replaced = false;
+    build.onStart(() => {
+      replaced = false;
+    });
+    build.onResolve({ filter: /\/dompurify\/dompurify\.js$/ }, () => {
+      replaced = true;
+      return build.resolve("dompurify", { kind: "import-statement", resolveDir: __dirname });
+    });
+    build.onEnd(() =>
+      replaced ? undefined : { errors: [{ text: "Monaco no longer imports dompurify/dompurify.js; update patchedDompurify" }] },
+    );
+  },
+};
 /** SQL Console browser entry. Carries Monaco: esbuild also emits its styles as
  *  dist/consolePanel.css and its icon font next to it. */
 /** @type {import('esbuild').BuildOptions} */
@@ -132,6 +158,7 @@ const consolePanelConfig = {
   target: "es2022",
   loader: { ".ttf": "file" },
   assetNames: "[name]",
+  plugins: [patchedDompurify],
   sourcemap: !minify,
   // Always: Monaco halves in size, and with it the Console's start-up parse.
   minify: true,

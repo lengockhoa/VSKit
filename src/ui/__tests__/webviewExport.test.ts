@@ -300,7 +300,7 @@ describeIfBundle("webview/main.ts export toolbar (TASK-502)", () => {
   );
 
   itIfBundle(
-    "6. sql-where export includes selected rows via WHERE clause",
+    "6. sql-where export sends the selected rows, SQL formats being written by the host",
     () => {
       const { root, received } = loadBundle();
       dispatchState(threeRowsState());
@@ -328,101 +328,37 @@ describeIfBundle("webview/main.ts export toolbar (TASK-502)", () => {
       ) as HTMLButtonElement | null;
       exportBtn!.click();
 
-      const exportMsgs = received.filter((m) => m.type === "exportFile");
-      expect(exportMsgs.length).toBe(1);
-      const m = exportMsgs[0] as { format: string; text: string };
-      expect(m.format).toBe("sql-where");
-      expect(m.text).toContain("WHERE");
-      // No PK columns on the test table → fallback to all-cols AND.
-      // TASK-004 P2-6 fix: bare identifiers pass through unquoted (valid on
-      // every dialect), only reserved/spaced names are quoted. Header has no
-      // driver token → dialect unknown → postgres default.
-      expect(m.text).toBe(
-        "WHERE (id=1 AND name='alpha') OR (id=3 AND name='gamma')",
-      );
+      expect(received.filter((m) => m.type === "exportFile")).toEqual([]);
+      expect(received.filter((m) => m.type === "exportRows")).toEqual([
+        {
+          type: "exportRows",
+          to: "file",
+          index: 0,
+          format: "sql-where",
+          columns: ["id", "name"],
+          rows: [[1, "alpha"], [3, "gamma"]],
+          hiddenIndices: [],
+          originalRows: [[1, "alpha"], [3, "gamma"]],
+        },
+      ]);
     },
   );
 
-  itIfBundle(
-    "6b. header driver token selects dialect for SQL export quoting (mysql → backticks)",
-    () => {
-      const { root, received } = loadBundle();
-      // Header carries the mysql driver token the way the host composes it —
-      // detectDialectFromHeader parses `— <driver>@<host>`.
-      dispatchState({
-        type: "state",
-        header: "test.sql — mysql@localhost",
-        busy: false,
-        results: [
-          {
-            index: 0,
-            sql: "SELECT * FROM t",
-            status: "done",
-            result: {
-              columns: ["id", "order"],
-              rows: [[1, "x"]],
-              rowCount: 1,
-              durationMs: 1,
-            },
-            durationMs: 1,
-          },
-        ],
-      });
-
-      const select = root.querySelector(
-        ".VSKit-export-format",
-      ) as HTMLSelectElement | null;
-      // sql-where with no PK → all columns become the key, so quoting shows
-      // in the WHERE clause (sql-updates would hit the empty-SET skip path).
-      select!.value = "sql-where";
-      select!.dispatchEvent(new Event("change"));
-
-      const exportBtn = root.querySelector(
-        ".VSKit-export-file",
-      ) as HTMLButtonElement | null;
-      exportBtn!.click();
-
-      const exportMsgs = received.filter((m) => m.type === "exportFile");
-      expect(exportMsgs.length).toBe(1);
-      const m = exportMsgs[0] as { text: string };
-      // Reserved word `order` → backtick-quoted under mysql, bare `id` stays.
-      expect(m.text).toBe("WHERE (id=1 AND `order`='x')");
-    },
-  );
-
-  itIfBundle(
-    "R1.7 (R2-corrected). sql-updates click with no PK metadata does NOT throw — posts exportFile with skip-comment output",
-    () => {
-      const { root, received } = loadBundle();
-      dispatchState(threeRowsState());
-      void received;
-
-      const select = root.querySelector(
-        ".VSKit-export-format",
-      ) as HTMLSelectElement | null;
-      select!.value = "sql-updates";
-      select!.dispatchEvent(new Event("change"));
-
-      const exportBtn = root.querySelector(
-        ".VSKit-export-file",
-      ) as HTMLButtonElement | null;
-      // Until TASK-503 wires PK metadata, the webview has no PK source.
-      // R1: the click handler must NOT throw.
-      // R2: the emitted SQL must be parseable — pre-R2 emitted
-      // `UPDATE t WHERE (…)` (no SET), which sqlite rejects. The
-      // correct output is a SQL skip-comment per row instead.
-      expect(() => exportBtn!.click()).not.toThrow();
-
-      const exportMsgs = received.filter((m) => m.type === "exportFile");
-      expect(exportMsgs.length).toBe(1);
-      const m = exportMsgs[0] as { format: string; text: string };
-      expect(m.format).toBe("sql-updates");
-      // No malformed UPDATE t WHERE … — every row is skipped.
-      expect(m.text).not.toMatch(/UPDATE\s+t/);
-      expect(m.text).toContain("row 1 skipped: no non-key columns to update");
-      void root;
-    },
-  );
+  itIfBundle("6b. every SQL format goes to the host with all rows, for copy and for file", () => {
+    const { root, received } = loadBundle();
+    dispatchState(threeRowsState());
+    const select = root.querySelector<HTMLSelectElement>(".VSKit-export-format")!;
+    for (const format of ["sql-inserts", "sql-inserts-multirow", "sql-updates"]) {
+      select.value = format;
+      select.dispatchEvent(new Event("change"));
+      root.querySelector<HTMLButtonElement>(".VSKit-export-copy")!.click();
+      root.querySelector<HTMLButtonElement>(".VSKit-export-file")!.click();
+      const sent = received.splice(0).filter((m) => /^(copy|export)/.test(String(m.type)));
+      const rows = [[1, "alpha"], [2, "beta"], [3, "gamma"]];
+      const common = { type: "exportRows", index: 0, format, columns: ["id", "name"], rows, hiddenIndices: [] };
+      expect(sent).toEqual([{ ...common, to: "clipboard" }, { ...common, to: "file" }]);
+    }
+  });
 
   // TASK-001 — INVERTED contract from TASK-006. The browse path no longer
   // wraps the SELECT to append `ctid`, so the column can only reach the
@@ -492,15 +428,23 @@ describeIfBundle("webview/main.ts export toolbar (TASK-502)", () => {
     },
   );
 
-  // TASK-007 (cycle Y) — readExportInput's return annotation declares the
-  // already-computed and already-consumed `hiddenColumns` field. esbuild
-  // strips type annotations, so pin the SOURCE of webview/main.ts — a
-  // type-level contract tsconfig.json (which excludes webview/) cannot see.
-  it("TASK-007. readExportInput return annotation declares hiddenColumns", () => {
-    const src = readFileSync(resolve(process.cwd(), "webview", "main.ts"), "utf8");
-    const fnStart = src.indexOf("function readExportInput():");
-    expect(fnStart).toBeGreaterThanOrEqual(0);
-    const signature = src.slice(fnStart, fnStart + 700);
-    expect(signature).toMatch(/hiddenColumns:\s*string\[\]/);
+  itIfBundle("a hidden column is left out of text exports and named to the host for SQL ones", () => {
+    const { root, received } = loadBundle();
+    dispatchState(threeRowsState());
+    (window as unknown as { __VSKit: { debugSetSpecs(s: unknown[]): void } }).__VSKit.debugSetSpecs([
+      { field: "id", headerName: "id", kind: "number", hidden: true },
+      { field: "name", headerName: "name", kind: "string", hidden: false },
+    ]);
+    const copy = root.querySelector<HTMLButtonElement>(".VSKit-export-copy")!;
+    copy.click();
+    expect(received.filter((m) => m.type === "copy").map((m) => m.text)).toEqual(["alpha\nbeta\ngamma"]);
+    const select = root.querySelector<HTMLSelectElement>(".VSKit-export-format")!;
+    select.value = "sql-updates";
+    select.dispatchEvent(new Event("change"));
+    copy.click();
+    // The key still travels: the host needs it for the WHERE.
+    expect(received.filter((m) => m.type === "exportRows")).toMatchObject([
+      { columns: ["id", "name"], rows: [[1, "alpha"], [2, "beta"], [3, "gamma"]], hiddenIndices: [0] },
+    ]);
   });
 });

@@ -11,6 +11,7 @@
 import type { AgentTool } from "../agent";
 import type { AdapterFactory } from "./types";
 import type { DbAdapter, QueryResult } from "../../adapters/types";
+import { parseRelationName } from "../../core/ddl/regclass";
 import { parseReadonly, containsForbidden } from "./readonlySqlParser";
 
 const NO_CONNECTION_MSG =
@@ -346,7 +347,9 @@ export function createTableRelationshipsTool(f: AdapterFactory): AgentTool {
             continue;
           }
           for (const c of detail.constraints) {
-            if (c.contype === "f" && c.confrelidname === table) {
+            if (c.contype !== "f") continue;
+            const target = parseRelationName(c.confrelidname);
+            if (target.table === table && (target.schema ?? schema) === schema) {
               referencedBy.push({
                 table: `${t.schema}.${t.name}`,
                 constraint: c.conname,

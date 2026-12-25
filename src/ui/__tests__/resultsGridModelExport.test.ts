@@ -828,3 +828,12 @@ describe("serialize SQL identifiers (TASK-004 P2-6)", () => {
     })).toBe("UPDATE results SET name='x' WHERE id=1;");
   });
 });
+
+describe("a cell set to DEFAULT", () => {
+  const cell = { __VSKit_default__: true };
+  it("is written as the keyword, not as a JSON object", () => {
+    const opts = { includeHeader: false, tableName: "t", pkColumns: ["id"] };
+    expect(serializeSqlInserts(["id", "a"], [[1, cell]], opts)).toMatch(/VALUES \(1, DEFAULT\)/);
+    expect(serializeSqlUpdates(["id", "a"], [[1, cell]], opts)).toMatch(/SET .*a.* ?= ?DEFAULT/);
+  });
+});

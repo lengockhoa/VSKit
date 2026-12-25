@@ -462,7 +462,7 @@ describe("TASK-BQ03-001 BigQueryPagedQuery — cancel targets only the active jo
 
     // Resolve the job handle from the createQueryJob mock result.
     type FakeJob = { id?: string; cancel: ReturnType<typeof vi.fn> };
-    const callAResults = (fakeClientA.createQueryJob as ReturnType<typeof vi.fn>).mock
+    const callAResults = await (fakeClientA.createQueryJob as ReturnType<typeof vi.fn>).mock
       .results[0]?.value;
     const tupleA = (Array.isArray(callAResults) ? callAResults : [callAResults]) as FakeJob[];
     const jobA = tupleA.find((v): v is FakeJob => !!v && typeof v === "object" && "cancel" in v);
@@ -470,7 +470,7 @@ describe("TASK-BQ03-001 BigQueryPagedQuery — cancel targets only the active jo
     expect(jobA!.cancel).toHaveBeenCalledTimes(1);
 
     // job_B.cancel NEVER called.
-    const callBResults = (fakeClientB.createQueryJob as ReturnType<typeof vi.fn>).mock
+    const callBResults = await (fakeClientB.createQueryJob as ReturnType<typeof vi.fn>).mock
       .results[0]?.value;
     const tupleB = (Array.isArray(callBResults) ? callBResults : [callBResults]) as FakeJob[];
     const jobB = tupleB.find((v): v is FakeJob => !!v && typeof v === "object" && "cancel" in v);
@@ -663,7 +663,7 @@ describe("TASK-BQ03-001 R4.5 — cancelActiveQuery during first-fetch window", (
 
     // The hanging job's `cancel` must have been called exactly once.
     type FakeJob = { id?: string; cancel: ReturnType<typeof vi.fn> };
-    const callResults = (fakeClient.createQueryJob as ReturnType<typeof vi.fn>).mock
+    const callResults = await (fakeClient.createQueryJob as ReturnType<typeof vi.fn>).mock
       .results[0]?.value;
     const tuple = (Array.isArray(callResults) ? callResults : [callResults]) as FakeJob[];
     const job = tuple.find((v): v is FakeJob => !!v && typeof v === "object" && "cancel" in v);

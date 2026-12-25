@@ -20,6 +20,29 @@ import {
 
 const BATCH_SIZE = 500;
 
+/**
+ * Text of a date/time cell as its SQL type spells it. tedious hands every one
+ * of them over as a JS Date: `time` would show a 1970 date, `date` a midnight,
+ * and digits beyond the millisecond survive only in `nanosecondsDelta`.
+ * Zone-less types carry no `Z`; `datetimeoffset` is shown in UTC with one.
+ */
+function dateText(value: Date, column?: MssqlColumn): unknown {
+  if (Number.isNaN(value.getTime())) return value;
+  const type = String(column?.type?.name ?? "").toLowerCase();
+  const [day, clock] = value.toISOString().split("T") as [string, string];
+  if (type === "date") return day;
+  const seconds = clock.slice(0, 8);
+  if (/^(small)?datetimen?$/.test(type)) return `${day}T${clock.slice(0, 12)}`;
+  if (!/^(time|datetime2|datetimeoffset)n?$/.test(type)) return value;
+  const delta = (value as Date & { nanosecondsDelta?: number }).nanosecondsDelta ?? 0;
+  const ticks = value.getUTCMilliseconds() * 10_000 + Math.round(delta * 1e7);
+  const scale = typeof column?.scale === "number" ? column.scale : 7;
+  const digits = String(ticks).padStart(7, "0").slice(0, scale);
+  const time = digits === "" ? seconds : `${seconds}.${digits}`;
+  if (type.startsWith("time")) return time;
+  return `${day}T${time}${type.startsWith("datetimeoffset") ? "Z" : ""}`;
+}
+
 type MssqlColumn = {
   colName?: string;
   name?: string;
@@ -323,6 +346,7 @@ export class MsSqlAdapter implements DbAdapter {
     if (statements.length === 0) return { results: [] };
 
     const results: QueryResult[] = [];
+    let opened = false; // this script began a transaction it has not ended
     for (let index = 0; index < statements.length; index++) {
       const text = statements[index].text.trim();
       if (!text) continue;
@@ -342,7 +366,18 @@ export class MsSqlAdapter implements DbAdapter {
         };
       }
 
-      results.push(await this.execute(text));
+      if (/^BEGIN\s+TRAN/i.test(text)) opened = true;
+      else if (/^(COMMIT|ROLLBACK)\b/i.test(text)) opened = false;
+      try {
+        results.push(await this.execute(text));
+      } catch (err) {
+        // The COMMIT is never reached: without this the session stays inside
+        // the transaction, holding its locks, and later work joins it.
+        if (opened) {
+          await this.execute("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").catch(() => undefined);
+        }
+        throw err;
+      }
     }
     return { results };
   }
@@ -437,7 +472,11 @@ export class MsSqlAdapter implements DbAdapter {
       `SELECT c.name AS name,
               ty.name AS dataType,
               c.is_nullable AS nullable,
-              CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS isPrimaryKey
+              CASE WHEN pk.column_id IS NOT NULL THEN 1 ELSE 0 END AS isPrimaryKey,
+              CASE WHEN c.is_computed = 1
+                     OR COLUMNPROPERTY(c.object_id, c.name, 'GeneratedAlwaysType') > 0
+                   THEN 'computed'
+                   WHEN c.is_identity = 1 THEN 'identity' END AS generated
          FROM sys.tables t
          JOIN sys.schemas s ON s.schema_id = t.schema_id
          JOIN sys.columns c ON c.object_id = t.object_id
@@ -463,6 +502,7 @@ export class MsSqlAdapter implements DbAdapter {
       dataType: String(row[1]),
       nullable: Boolean(Number(row[2])),
       ...(Number(row[3]) === 1 ? { isPrimaryKey: true } : {}),
+      ...(row[4] === "computed" || row[4] === "identity" ? { generated: row[4] } : {}),
     }));
   }
 
@@ -588,7 +628,8 @@ export class MsSqlAdapter implements DbAdapter {
               },
             }
           : {}),
-        useColumnNames: true,
+        // By position: two columns may share a name.
+        useColumnNames: false,
         // TASK-005 — make the UTC contract explicit rather than relying on
         // tedious's default: DATETIME parsing is UTC regardless of the
         // extension host's timezone, matching mysql2's `timezone: "Z"` and
@@ -703,11 +744,20 @@ export class MsSqlAdapter implements DbAdapter {
           if (typeof count === "number") rowCount = count;
           finish(error ?? undefined);
         };
-        this.connection!.execSql(request);
+        this.send(this.connection!, request, params);
       });
     } finally {
       this.activeRequests.delete(request);
     }
+  }
+
+  /** A plain batch, unless values are bound: `execSql` wraps the text in
+   *  `sp_executesql`, whose scope drops temp tables and SET options (such as
+   *  IDENTITY_INSERT) when it ends, and fails a BEGIN TRANSACTION left open
+   *  for the next statement. */
+  private send(connection: Connection, request: Request, params?: MssqlQueryParam[]): void {
+    if (params?.length) connection.execSql(request);
+    else connection.execSqlBatch(request);
   }
 
   private newRequest(sql: string, params?: MssqlQueryParam[]): Request {
@@ -932,7 +982,7 @@ export class MsSqlAdapter implements DbAdapter {
       if (error) finish(error);
       else finish();
     };
-    this.connection.execSql(request);
+    this.send(this.connection, request);
     await metadataReady;
     return adapter;
   }
@@ -962,7 +1012,7 @@ export class MsSqlAdapter implements DbAdapter {
 
   private unwrapValue(entry: any, column?: MssqlColumn): any {
     if (entry && typeof entry === "object" && "value" in entry) {
-      return entry.value;
+      return entry.value instanceof Date ? dateText(entry.value, column) : entry.value;
     }
     if (column && column.colName && Array.isArray(entry)) {
       return entry.map((item) =>

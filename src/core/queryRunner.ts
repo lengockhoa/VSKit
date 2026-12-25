@@ -24,7 +24,7 @@
 // - Batched cursor được close sau khi run() xong (success/error/cancel) nếu còn open.
 // - `pickResult()` xử lý contract batched: results=[] thì result = batched columns
 //   + rows initial từ fetchBatch().
-import type { ParsedStatement } from "../config/types";
+import type { ConnectionConfig, ParsedStatement } from "../config/types";
 import type {
   BatchedQuery,
   DbAdapter,
@@ -120,6 +120,14 @@ function bounded<T>(
   });
 }
 
+/** The connection and schema a statement ran on. */
+export interface ResultOrigin {
+  connectionId: string;
+  driver: ConnectionConfig["driver"];
+  /** The pinned schema in effect, when there was one. */
+  schema?: string;
+}
+
 export interface StatementResult {
   index: number;
   sql: string;
@@ -177,6 +185,10 @@ export interface StatementResult {
    * carry it through verbatim.
    */
   dialect?: "bigquery" | SqlDialect;
+  /** Where the statement ran, stamped by `runStatements`. The user can switch
+   *  connection or schema while the result stays open; saving or re-running
+   *  it there would hit a different table. */
+  origin?: ResultOrigin;
   /**
    * TASK-UX1-010 — additive statement-kind marker. Stamped by the host's
    * `runStatements` via `stampStatementKind` after `runner.run()`

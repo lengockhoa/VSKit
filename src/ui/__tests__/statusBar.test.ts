@@ -51,7 +51,7 @@ let mockStatusBarItem: {
 
 vi.mock("vscode", () => {
   return {
-    EventEmitter: vi.fn(() => {
+    EventEmitter: vi.fn(function () {
       if (!mockEmitters) mockEmitters = [];
       const e = new FakeEventEmitter<unknown>();
       mockEmitters.push(e);

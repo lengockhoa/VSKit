@@ -6,11 +6,10 @@
 // The acquire bound is a module-scoped constant `POOL_ACQUIRE_TIMEOUT_MS`
 // (default 10_000, aligned with `connectTimeout`) in src/adapters/mysql.ts,
 // overridable via `setPoolAcquireTimeoutMsForTests` so this suite stubs it to
-// 50ms — the queue-bound test never waits a real 10s. The constant is also
-// passed to `mysql.createPool` as `acquireTimeout`; note that mysql2 3.23.4
-// does NOT honour that option (measured — see the ADR `## Probe: MySQL`
-// section), so the adapter additionally enforces the bound itself with a
-// `Promise.race` around `pool.getConnection()`.
+// 50ms — the queue-bound test never waits a real 10s. mysql2 has no acquire
+// option (it warns that passing one will become an error), so the adapter
+// enforces the bound itself with a `Promise.race` around
+// `pool.getConnection()`.
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { ConnectionConfig } from "../../config/types";
 import * as mysqlAdapterModule from "../mysql";
@@ -180,14 +179,26 @@ afterEach(() => {
 // a bounded, injectable acquire wait.
 // ----------------------------------------------------------------------------
 
+describe("MySqlAdapter — MySQL 8 login without TLS", () => {
+  it.each([
+    ["localhost", true], ["127.0.0.1", true], ["::1", true], [" LOCALHOST ", true],
+    ["db.internal", false], ["10.0.0.5", false], ["127.0.0.1.evil.test", false],
+  ])("fetches the server key over plain text only on this machine: %s", async (host, allowed) => {
+    const adapter = new MySqlAdapter({ ...cfg(), host }, "pw");
+    await adapter.connect();
+    expect(lastPool().options.allowPublicKeyRetrieval).toBe(allowed);
+    await adapter.close().catch(() => undefined);
+  });
+});
+
 describe("MySqlAdapter — bounded acquire wait (TASK-ARP05-002 case 2)", () => {
-  // (a) config pin — the pool factory options carry the injected bound.
-  it("case 2a: pool factory options include acquireTimeout = the injected POOL_ACQUIRE_TIMEOUT_MS", async () => {
+  // (a) config pin — only options mysql2 knows reach the pool factory.
+  it("case 2a: single slot + queued waits, without the option mysql2 rejects", async () => {
     const adapter = new MySqlAdapter(cfg(), "pw");
     await adapter.connect();
 
     const pool = lastPool();
-    expect(pool.options.acquireTimeout).toBe(50);
+    expect(pool.options).not.toHaveProperty("acquireTimeout");
     // Untouched intent from §3.2 of the ADR: single slot + queued waits.
     expect(pool.options.connectionLimit).toBe(1);
     expect(pool.options.waitForConnections).toBe(true);
@@ -247,7 +258,7 @@ describe("MySqlAdapter — cancel is terminal, no replay (TASK-ARP05-002 case 3)
       released: 0,
       destroyed: 0,
       query: (sql: unknown) => {
-        const text = String(sql);
+        const text = typeof sql === "string" ? sql : (sql as { sql: string }).sql;
         held.queries.push({ sql: text });
         if (/^SET time_zone/i.test(text)) {
           log.push("SET time_zone");

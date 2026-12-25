@@ -152,7 +152,7 @@ vi.mock("vscode", () => ({
     executeCommand: vi.fn(),
     registerCommand: vi.fn(() => ({ dispose: () => {} })),
   },
-  EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
   ViewColumn: { Active: 1 },
 }));
 

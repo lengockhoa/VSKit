@@ -28,6 +28,7 @@
 //
 // Metadata: information_schema + pg_proc.
 import { Client, Pool, PoolClient } from "pg";
+import { pgTypeParsers } from "./pgTypeParsers";
 import type { ConnectionConfig } from "../config/types";
 import { resolveSslOptions } from "../core/sslOptions";
 import type {
@@ -369,6 +370,7 @@ export class PostgresAdapter implements DbAdapter {
       max: PG_POOL_MAX,
       ssl: pgSslOptions(this.cfg),
       connectionTimeoutMillis: 10_000,
+      types: pgTypeParsers as never,
     });
     // ARP-05.1 (TASK-ARP05-001) — a failed connect must leave no half-open
     // pool behind (mirrors MySqlAdapter.connect, mysql.ts:184-196). BOTH
@@ -523,7 +525,8 @@ export class PostgresAdapter implements DbAdapter {
         const text = stmt.text.trim();
         if (text.length === 0) continue;
         const t0 = Date.now();
-        const r = await client.query(text);
+        // By position: two columns may share a name.
+        const r = await client.query({ text, rowMode: "array" });
         const durationMs = Date.now() - t0;
         const columns = r.fields.map((f) => f.name);
         results.push({
@@ -741,8 +744,8 @@ export class PostgresAdapter implements DbAdapter {
       // statement uses placeholders; otherwise execute literally.
       const result =
         values !== undefined && /\$\d+/.test(text)
-          ? await client.query(text, values)
-          : await client.query(text);
+          ? await client.query({ text, values, rowMode: "array" })
+          : await client.query({ text, rowMode: "array" });
       const columns = result.fields.map((field) => field.name);
       results.push({
         columns,
@@ -885,6 +888,7 @@ export class PostgresAdapter implements DbAdapter {
       column_name: string;
       format_type: string;
       is_nullable: "YES" | "NO";
+      generated?: ColumnInfo["generated"] | null;
     }>(INTROSPECT_COLUMNS_SQL(schema, table), [schema, table]);
 
     const pkRes = await this.query<{ column_name: string }>(
@@ -907,6 +911,7 @@ export class PostgresAdapter implements DbAdapter {
         nullable: row.is_nullable === "YES",
       };
       if (pkCols.has(row.column_name)) info.isPrimaryKey = true;
+      if (row.generated) info.generated = row.generated;
       return info;
     });
   }

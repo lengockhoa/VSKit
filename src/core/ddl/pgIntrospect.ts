@@ -10,6 +10,7 @@ import type {
   TableSpec,
   KeySpec,
 } from "./createTable";
+import { parseRelationName, qualifiedRelationSql } from "./regclass";
 
 /** Row shape returned by INTROSPECT_COLUMNS_SQL */
 export interface PgColumnRow {
@@ -41,7 +42,10 @@ export const INTROSPECT_COLUMNS_SQL = (
   SELECT a.attname AS column_name,
          pg_catalog.format_type(a.atttypid, a.atttypmod) AS format_type,
          (CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END) AS is_nullable,
-         pg_get_expr(ad.adbin, ad.adrelid) AS column_default
+         pg_get_expr(ad.adbin, ad.adrelid) AS column_default,
+         -- through JSON: servers before 12 have no attgenerated, before 10 no attidentity
+         (CASE WHEN to_jsonb(a)->>'attgenerated' IN ('s', 'v') THEN 'computed'
+               WHEN to_jsonb(a)->>'attidentity' = 'a' THEN 'identity' END) AS generated
     FROM pg_attribute a
     JOIN pg_class c
       ON c.oid = a.attrelid
@@ -68,7 +72,7 @@ export const INTROSPECT_CONSTRAINTS_SQL = (
   SELECT con.conname,
          con.contype,
          con.conkey,
-         con.confrelid::regclass::text AS confrelidname,
+         ${qualifiedRelationSql("con.confrelid")} AS confrelidname,
          (
            SELECT array_agg(ra.attname ORDER BY ord.ord)
              FROM unnest(con.confkey) WITH ORDINALITY AS ord(attnum, ord)
@@ -115,10 +119,10 @@ function normalizeCheckExpr(consrc: string): string {
   return expr;
 }
 
-/** Strip schema prefix from a fully-qualified regclass text. */
-function stripSchemaPrefix(qname: string): string {
-  const dot = qname.lastIndexOf(".");
-  return dot >= 0 ? qname.slice(dot + 1) : qname;
+/** `references.table` form: bare inside the table's own schema, else `schema.table`. */
+function referenceName(raw: string | null, ownSchema: string): string {
+  const { schema, table } = parseRelationName(raw);
+  return schema === undefined || schema === ownSchema ? table : `${schema}.${table}`;
 }
 
 /**
@@ -173,7 +177,7 @@ function parseTextArray(raw: unknown): string[] {
  * - Every column carries originalName === name.
  * - PK member columns carry isPrimaryKey:true (out-of-band property).
  * - Keys follow conkey attnum order, NOT sorted alphabetically.
- * - FK references strip the schema prefix from regclass text.
+ * - FK references keep their schema only when it differs from `schema`.
  * - Unknown contype → skipped silently.
  */
 export function rowsToSpec(
@@ -213,9 +217,7 @@ export function rowsToSpec(
       keys.push(uq);
     } else if (con.contype === "f") {
       const cols = con.conkey.map((n) => attnumToName.get(n) ?? `#${n}`);
-      const refTable = con.confrelidname
-        ? stripSchemaPrefix(con.confrelidname)
-        : "";
+      const refTable = referenceName(con.confrelidname, schema);
       const refCols = parseTextArray(con.confkeycols);
       const fk: KeySpec = {
         kind: "foreignKey",

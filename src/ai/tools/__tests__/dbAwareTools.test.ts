@@ -211,7 +211,7 @@ describe("run_readonly_query", () => {
 // batches, the sentinel would leak.
 // =============================================================================
 
-import type { BatchedQuery, DbAdapter, RunResult } from "../../../adapters/types";
+import type { BatchedQuery } from "../../../adapters/types";
 
 const SENTINEL = "SENTINEL-leak";
 const DEFAULT_BATCH_SIZE = 500; // mirrors src/adapters/postgres.ts:98

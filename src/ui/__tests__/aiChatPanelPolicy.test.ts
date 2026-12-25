@@ -146,7 +146,7 @@ vi.mock("vscode", () => ({
     parse: (s: string) => ({ fsPath: s.replace(/^file:\/\//, ""), toString: () => s }),
   },
   ViewColumn: { Active: 1 },
-  EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 }));
 
@@ -1010,13 +1010,13 @@ describe("AiChatPanel — usage + policy notice frame (TASK-ARP06-005)", () => {
       async (
         _input: unknown,
         _deps: unknown,
-        callbacks?: {
+        callbacks: {
           onToolCall?: (call: ToolCall) => void;
           onToolResult?: (
             call: ToolCall,
             outcome: { status: "ok" | "failed" | "denied"; resultText: string },
           ) => void;
-        },
+        } | undefined,
         _signal: unknown,
         trace?: { record: (turnId: string, kind: string, payload: unknown) => unknown },
       ) => {

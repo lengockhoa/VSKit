@@ -2,17 +2,17 @@
 
 ## Freshness
 
-- Last meaningful update: 2026-12-24
+- Last meaningful update: 2026-12-25
 - Updated by: Claude Code
 - Status confidence: high
 - Stale after: 72h
 
 ## Snapshot
 
-- Focus: VSKit `1.56.0` — the SQL Console editor is Monaco (`webview/console/`), with statement-aware suggestions shared with SQL files.
-- Verification: `bash scripts/build.sh` green (4,867 passed / 4 skipped). VSIX `dist/vskit-1.56.0.vsix`, 3,516,770 bytes, SHA-256 `b45342592aca4d001dc3550d3ea1bc3abc55fd3610068f012b1b1edc11892290`. Checked in real VS Code 1.146 on a pre-release build of this version.
-- Distribution: GitHub release `v1.56.0` carries the VSIX; Marketplace publication remains paused.
-- Open: `sql-updates` export/copy has no PK metadata and emits only skip comments.
+- Focus: VSKit `1.57.0` — SQL Updates export writes real `UPDATE` statements; SQL literals are escaped per database; values are read without losing digits or days; all vulnerable packages updated.
+- Verification: `bash scripts/build.sh` green (4,965 passed / 4 skipped); 47 integration tests on live PostgreSQL, MySQL and SQL Server; `npm audit` 0. VSIX `dist/vskit-1.57.0.vsix`, 3,525,904 bytes, SHA-256 `7ab643dca6b8ece571a75bbb8ccb5f0b0e95fa7b856b73c3f0210e9f5153a5d3`. Checked in real VS Code on live SQL Server: SQL Updates copy (toolbar and one cell) and grid Save.
+- Distribution: GitHub release `v1.57.0` carries the VSIX; Marketplace publication remains paused.
+- Known limits: SQL Server `decimal`/`money` arrive as JavaScript numbers, so SQL Updates skips values over 15 digits; a JSON `null` reads as SQL `NULL`.
 - Timeout root cause is closed with receipts: repro-before reproduced the verbatim 120000ms failure against HEAD `ee9fe3a` (`/tmp/commitgen-repro/ROOT-CAUSE.md` — unanswered ACP `session/request_permission` left the turn with no settle path); the replacement print port settles bounded on every failure path (exit / spawn error / timeout / abort), pinned by tests.
 
 ## Technical notes

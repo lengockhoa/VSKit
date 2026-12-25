@@ -234,8 +234,6 @@ describeIfBundle("webview/main.ts clipboard copy shapes (TASK-CLIP-001)", () => 
     ["tsv", '1\ta,"b"\n2\tbeta'],
     ["csv", '1,"a,""b"""\n2,beta'],
     ["json", '{"columns":["id","name"],"rows":[[1,"a,\\"b\\""],[2,"beta"]]}'],
-    ["sql-inserts-multirow", "INSERT INTO results (id, name) VALUES (1, 'a,\"b\"'), (2, 'beta');"],
-    ["sql-where", "WHERE (id=1 AND name='a,\"b\"') OR (id=2 AND name='beta')"],
   ])("range copy follows the %s format picked after selecting", async (format, expected) => {
     const { received, root } = loadBundle();
     dispatchState([[1, 'a,"b"'], [2, "beta"], [3, "gamma"]]);
@@ -243,6 +241,43 @@ describeIfBundle("webview/main.ts clipboard copy shapes (TASK-CLIP-001)", () => 
     drag(getCell(root, 0, "id"), getCell(root, 1, "name"));
     ctrlC(pickFormat(root, format));
     expect(copyMessages(received).map((m) => m.text)).toEqual([expected]);
+  });
+
+  itIfBundle("a SQL range copy sends whole rows, the columns outside it, and the values before editing", async () => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, "alpha"], [2, "beta"], [3, "gamma"]]);
+    await flushGrid();
+    getDebug().gridApi!.getDisplayedRowAtIndex(1)!.data.name = "edited";
+    drag(getCell(root, 0, "name"), getCell(root, 1, "name"));
+    ctrlC(pickFormat(root, "sql-updates"));
+    expect(copyMessages(received)).toEqual([]);
+    expect(received.filter((m) => m.type === "exportRows")).toEqual([
+      {
+        type: "exportRows",
+        to: "clipboard",
+        index: 0,
+        format: "sql-updates",
+        columns: ["id", "name"],
+        rows: [[1, "alpha"], [2, "edited"]],
+        hiddenIndices: [0],
+        originalRows: [[1, "alpha"], [2, "beta"]],
+      },
+    ]);
+  });
+
+  itIfBundle("a cell left to its default copies as empty text and as DEFAULT for INSERT", async () => {
+    const { received, root } = loadBundle();
+    dispatchState([[1, "alpha"]]);
+    await flushGrid();
+    const marker = { __VSKit_default__: true };
+    getDebug().gridApi!.getDisplayedRowAtIndex(0)!.data.name = marker;
+    drag(getCell(root, 0, "id"), getCell(root, 0, "name"));
+    ctrlC(pickFormat(root, "json"));
+    ctrlC(pickFormat(root, "sql-where"));
+    ctrlC(pickFormat(root, "sql-inserts"));
+    expect(copyMessages(received).map((m) => m.text)).toEqual(['{"columns":["id","name"],"rows":[[1,null]]}']);
+    const sent = received.filter((m) => m.type === "exportRows").map((m) => m.rows);
+    expect(sent).toEqual([[[1, null]], [[1, marker]]]);
   });
 
   itIfBundle("single cell copies as JSON from the grid, null preserved", async () => {

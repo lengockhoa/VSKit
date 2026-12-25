@@ -13,12 +13,12 @@ bash scripts/build.sh
 For the current package version, install with:
 
 ```bash
-code --install-extension "$(pwd)/dist/vskit-1.56.0.vsix"
+code --install-extension "$(pwd)/dist/vskit-1.57.0.vsix"
 ```
 
 To install on another machine, copy the `.vsix` file there, open VS Code's Command Palette, run `Extensions: Install from VSIX...`, and select the file. Reload VS Code if prompted.
 
-The current package is `1.56.0` (SQL Console uses the Monaco editor); Marketplace publication remains paused.
+The current package is `1.57.0` (SQL Updates export, security and value fixes); Marketplace publication remains paused.
 
 ### Diagnostics cho nút commit-message
 
@@ -35,7 +35,8 @@ AI chat sessions can be exported as Markdown/JSON from an existing installation,
 VSKit hỗ trợ 4 driver:
 
 - **PostgreSQL** — host, port, user, password, database
-- **MySQL** — host, port, user, password, database
+- **MySQL** — host, port, user, password, database. Nếu server ở máy khác và
+  báo cần bật SSL, chọn SSL mode `require` trong form kết nối.
 - **MSSQL** — host, port, user, password, database (hỗ trợ bracket-quoted
   identifier)
 - **BigQuery** — ADC (Application Default Credentials), billing project,
@@ -137,6 +138,9 @@ BigQuery path: vẫn giữ hành vi cũ (`kind === undefined`).
 - CSV / JSON / TSV — copy header + rows
 - **Copy cell theo format**: chọn 1 hoặc nhiều cell (hoặc tick các dòng) rồi nhấn `Cmd+C` / `Ctrl+C` — nội dung copy theo đúng format đang chọn trên toolbar (`tsv` mặc định, `csv`, `json`, `xml`, `sql-*`). Đổi format sau khi chọn cell vẫn giữ vùng chọn; tick **Header** để kèm tên cột (tsv/csv).
 - **Thêm dòng**: nhấn `Cmd+N` / `Ctrl+N` khi đang ở tab Results — giống bấm nút **Add Row**.
+- **SQL Updates** — mỗi dòng thành một câu `UPDATE` thật, tìm dòng theo khóa chính. Câu truy vấn phải lấy cả cột khóa chính, nhưng không cần chọn cột đó khi copy. Dòng nào không ghi an toàn được (bảng không có khóa chính, giá trị đã mất độ chính xác…) sẽ được bỏ qua kèm comment nêu lý do.
+- Các format SQL cần biết bảng gốc: nếu kết quả thuộc connection hoặc schema khác với cái đang chọn, VSKit từ chối và báo lý do. Chuyển lại đúng connection/schema hoặc chạy lại câu truy vấn. Lưu và lọc cột cũng theo quy tắc này.
+- Ngày giờ và số nguyên lớn hiện đúng như database lưu; dữ liệu nhị phân hiện dạng `0x…`.
 - Copy an toàn — paste vào spreadsheet hoặc JSON viewer
 
 ## AI Chat

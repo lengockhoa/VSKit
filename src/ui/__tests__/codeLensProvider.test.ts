@@ -16,11 +16,11 @@ const state = {
 
 vi.mock("vscode", () => {
   return {
-    EventEmitter: vi.fn().mockImplementation(() => ({
+    EventEmitter: vi.fn(function () { return {
       event: () => ({ dispose: () => {} }),
       fire: vi.fn(),
       dispose: vi.fn(),
-    })),
+    }; }),
     CodeLens: vi.fn().mockImplementation(function (
       this: unknown,
       range: unknown,

@@ -15,11 +15,11 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("vscode", () => ({
-  EventEmitter: vi.fn().mockImplementation(() => ({
+  EventEmitter: vi.fn(function () { return {
     event: () => ({ dispose: () => {} }),
     fire: () => {},
     dispose: () => {},
-  })),
+  }; }),
   Uri: {
     file: (p: string) => ({ toString: () => `file://${p}`, fsPath: p, scheme: "file" }),
     parse: (s: string) => ({ toString: () => s, scheme: s.split(":")[0], path: s.split(":")[1] ?? "", query: "" }),

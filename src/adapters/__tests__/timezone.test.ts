@@ -122,7 +122,7 @@ vi.mock("mysql2/promise", () => {
 
 vi.mock("tedious", () => {
   const configs: Array<Record<string, unknown>> = [];
-  const ConnectionCtor = vi.fn((config: Record<string, unknown>) => {
+  const ConnectionCtor = vi.fn(function (config: Record<string, unknown>) {
     configs.push(config);
     const listeners = new Map<string, Array<(err?: Error | null) => void>>();
     const conn = {
@@ -430,7 +430,8 @@ describe("Host TZ cannot shift canonical filter literals (TASK-005 case 8)", () 
       expect(after.mysql).toBe(before.mysql);
       expect(after.mssql).toBe(before.mssql);
       expect(after.mysql).toContain("'2024-03-01 10:30:00.000'");
-      expect(after.mssql).toContain("'2024-03-01 10:30:00.000'");
+      // T, not a space: SQL Server reads the space form by the login's language.
+      expect(after.mssql).toContain("'2024-03-01T10:30:00.000'");
     } finally {
       if (originalTz === undefined) delete process.env.TZ;
       else process.env.TZ = originalTz;

@@ -41,10 +41,10 @@ vi.mock("pg", () => {
     connect: vi.fn(() => Promise.resolve(state.nextClient ?? defaultClient)),
     end: vi.fn(() => Promise.resolve()),
   };
-  const PoolCtor = vi.fn(() => fakePool);
+  const PoolCtor = vi.fn(function () { return fakePool; });
   // Dedicated one-off Client used by cancelBackendViaDedicatedClient /
   // cancelActiveQuery / abortActiveQuery for pg_cancel_backend.
-  const ClientCtor = vi.fn(() => {
+  const ClientCtor = vi.fn(function () {
     const dedicated: FakeDedicated = {
       connect: vi.fn(() => Promise.resolve()),
       query: vi.fn(() => Promise.resolve({ rows: [] })),
@@ -201,7 +201,8 @@ describe("PostgresAdapter — abortActiveQuery (TASK-SQLHANG-002)", () => {
     const hanging = Promise.withResolvers<never>();
     const client: FakeClient = {
       processID: 888,
-      query: vi.fn((sql: string) => {
+      query: vi.fn((arg: string | { text: string }) => {
+        const sql = typeof arg === "string" ? arg : arg.text;
         if (sql === "ROLLBACK") return hanging.promise; // dead conn
         if (sql.startsWith("UPDATE t SET b")) {
           return Promise.reject(new Error("stmt-2 boom"));

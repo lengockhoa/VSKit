@@ -34,13 +34,13 @@ Download the `vskit-<version>.vsix` asset from the
 macOS / Linux:
 
 ```bash
-code --install-extension ~/Downloads/vskit-1.56.0.vsix
+code --install-extension ~/Downloads/vskit-1.57.0.vsix
 ```
 
 Windows (PowerShell):
 
 ```powershell
-code --install-extension "$HOME\Downloads\vskit-1.56.0.vsix"
+code --install-extension "$HOME\Downloads\vskit-1.57.0.vsix"
 ```
 
 GUI: **Extensions view** (`Cmd+Shift+X` / `Ctrl+Shift+X`) → **…** menu → **Install from VSIX…** → pick the
@@ -116,7 +116,7 @@ Full user guide (Vietnamese): `docs/vskit-user-guide.md`. Covers connection setu
 
 - **Results grid (AG Grid Community)**: view results in the **VSKit Results** editor tab — theme follows VS Code (dark/light); sort; **Excel-style set filter per column** (open a column's filter menu → distinct-value checkbox list with quick search above, `(Select All)` / `(Blanks)` helpers; large datasets render through AG Grid Set Filter native) + quick search; select one or more cells (or check rows) and **Cmd/Ctrl+C copies them in the format chosen in the toolbar** (tsv / csv / json / xml / sql-*, honouring the Header checkbox); **Cmd/Ctrl+N adds a row**, same as the Add Row button; row count in the footer.
 - **Grid edit mode (1.4.0)**: edit cells directly in the grid, **paste from Excel (TSV)** into the selection (auto-trim excess cells), Add/Delete Row, Undo, toggle CSV raw view; **Cmd/Ctrl+Enter commits once** (batch) — UPDATE by PK (PostgreSQL falls back to `ctid` with a warning when no PK; MySQL/MSSQL refuse without PK + banner), SQL errors surface as a banner and keep the edit for retry.
-- **Export toolbar (1.4.0)**: TSV / CSV / XML / JSON / SQL Inserts / SQL Insert Multirow / SQL Updates / Where Clause — SQL mode follows the dialect; **Header checkbox** (TSV/CSV/XML/JSON); **To Clipboard** or **Export to file**.
+- **Export toolbar (1.4.0)**: TSV / CSV / XML / JSON / SQL Inserts / SQL Insert Multirow / SQL Updates / Where Clause — SQL mode follows the dialect; **SQL Updates** writes one `UPDATE` per row by primary key and skips, with a comment, any row it cannot write safely; **Header checkbox** (TSV/CSV/XML/JSON); **To Clipboard** or **Export to file**.
 - **WHERE/ORDER BY bar (1.4.0)**: set a WHERE / ORDER BY clause then **Re-Run** — wraps the original query as a subquery, resets the grid and runs load-more on the new cursor.
 - **Run .sh (1.4.0)**: open a `.sh` file → the **Run** button on the editor title sends the full file content into the Integrated Terminal (like pasting the whole file into a shell).
 - **Toolbar icons (1.5.0)**: the **VSKit** panel title bar (refresh / filter) and the **VSKit Results** tab toolbar (copy / quick search / export / re-run) fit in a single icon-only row — saves horizontal space in the webview, labels hidden when wide enough.
@@ -247,11 +247,11 @@ Build and package:
 ```bash
 bash scripts/build.sh
 # Artifact naming convention: `dist/vskit-<version>.vsix`.
-# Current Monaco SQL Console package (1.56.0): `dist/vskit-1.56.0.vsix`.
+# Current package (1.57.0): `dist/vskit-1.57.0.vsix`.
 ```
 
 VSIX packaging supports local testing and GitHub release distribution. The current
-artifact is `dist/vskit-1.56.0.vsix` (GitHub release `v1.56.0`). Marketplace publication remains paused.
+artifact is `dist/vskit-1.57.0.vsix` (GitHub release `v1.57.0`). Marketplace publication remains paused.
 
 See `docs/RELEASE.md` for package verification, release steps, and current limitations.
 ---

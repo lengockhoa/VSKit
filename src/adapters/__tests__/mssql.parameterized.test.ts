@@ -84,7 +84,7 @@ function makeWiredAdapter(): {
       ).callback?.(null, 0);
     });
   });
-  (adapter as unknown as { connection: unknown }).connection = { execSql };
+  (adapter as unknown as { connection: unknown }).connection = { execSql, execSqlBatch: execSql };
   (adapter as unknown as { connected: boolean }).connected = true;
   return { adapter, execSql, requests };
 }
@@ -340,6 +340,7 @@ function makeDeferredAdapter(): {
   const closeConnection = vi.fn();
   (adapter as unknown as { connection: unknown }).connection = {
     execSql,
+    execSqlBatch: execSql,
     close: closeConnection,
   };
   (adapter as unknown as { connected: boolean }).connected = true;
@@ -685,5 +686,40 @@ describe("MsSqlAdapter ARP-05.3 — cancel after settle is a no-op", () => {
     // Adapter seam on an already-drained set: silent no-op.
     await expect(adapter.cancelActiveQuery()).resolves.toBeUndefined();
     expect(activeRequestsOf(adapter).size).toBe(0);
+  });
+});
+
+// Behaviour on a real server: mssqlSession.integration.test.ts.
+describe("statements without parameters", () => {
+  function wire(fail?: RegExp) {
+    const adapter = new MsSqlAdapter(cfg(), "pw");
+    const sent: string[] = [];
+    const via = (name: string) => (request: { sqlTextOrProcedure: string; callback: (e: Error | null, n: number) => void }) => {
+      const sql = request.sqlTextOrProcedure;
+      sent.push(`${name}: ${sql}`);
+      queueMicrotask(() => request.callback(fail?.test(sql) ? new Error("boom") : null, 0));
+    };
+    Object.assign(adapter, {
+      connected: true,
+      connection: { execSql: via("rpc"), execSqlBatch: via("batch") },
+    });
+    return { adapter, sent };
+  }
+
+  it("go out as a plain batch, so the session keeps what they set up", async () => {
+    const { adapter, sent } = wire();
+    await adapter.runQuery("CREATE TABLE #t (id INT); SET NOCOUNT ON;");
+    await callExecute(adapter, "SELECT @a", [{ name: "a", type: TYPES.NVarChar, value: "x" }]);
+    expect(sent.map((s) => s.split(":")[0])).toEqual(["batch", "batch", "rpc"]);
+  });
+
+  it("a failed script rolls back only the transaction it opened", async () => {
+    const a = wire(/UPDATE/);
+    await expect(a.adapter.runQuery("BEGIN TRANSACTION; UPDATE t SET x=1; COMMIT TRANSACTION;")).rejects.toThrow("boom");
+    expect(a.sent).toHaveLength(3);
+    expect(a.sent[2]).toContain("ROLLBACK TRANSACTION");
+    const b = wire(/UPDATE/);
+    await expect(b.adapter.runQuery("SELECT 1; UPDATE t SET x=1;")).rejects.toThrow("boom");
+    expect(b.sent.join()).not.toContain("ROLLBACK");
   });
 });

@@ -115,7 +115,7 @@ vi.mock("vscode", () => ({
     })),
   },
   ViewColumn: { Active: 1 },
-  EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 }));
 // Mock src/ai/agent so the builtin path is deterministic.

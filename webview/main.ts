@@ -67,6 +67,7 @@ import {
   type ExportFormat,
   type CellRange,
 } from "../src/ui/resultsGridModel";
+import { isDefaultValueMarker } from "../src/core/saveStatements";
 import { UndoStack } from "../src/ui/undoStack";
 import {
   classifyPanelKind,
@@ -223,11 +224,23 @@ type RetryFailedRowsMsg = {
   edits: Array<{ rowId: number; colIndex: number; value: unknown }>;
   serverIndexByRowId?: Record<string, number>;
 };
+/** SQL copy/export — mirrors ExportRowsMessage in src/ui/messages.ts. */
+type ExportRowsMsg = {
+  type: "exportRows";
+  to: "clipboard" | "file";
+  index: number;
+  format: ExportFormat;
+  columns: string[];
+  rows: unknown[][];
+  hiddenIndices: number[];
+  originalRows?: Array<unknown[] | null>;
+};
 type WebviewMsg =
   | LoadMoreMsg
   | CancelMsg
   | CopyMsg
   | ExportFileMsg
+  | ExportRowsMsg
   | SaveEditsMsg
   | RetryFailedRowsMsg
   | RequeryMsg
@@ -1185,7 +1198,7 @@ function buildPersistentDom(): PersistentDom {
     "VSKit-export-copy",
     "Copy — copy serialized export to clipboard",
     ICON_COPY,
-    () => onExportCopyClick(),
+    () => exportFromToolbar("clipboard"),
   );
   toolbarRow2.appendChild(exportCopyBtn);
 
@@ -1193,7 +1206,7 @@ function buildPersistentDom(): PersistentDom {
     "VSKit-export-file",
     "Export to file — save serialized export to a file",
     ICON_EXPORT_FILE,
-    () => onExportFileClick(),
+    () => exportFromToolbar("file"),
   );
   toolbarRow2.appendChild(exportFileBtn);
 
@@ -4007,143 +4020,77 @@ function onCsvToggleClick(): void {
   gridApi.setGridOption("columnDefs", next);
 }
 
-/** TASK-502 — read the current export settings from the toolbar and the
- * active statement result. Returns null if no statement is rendered. */
-function readExportInput():
-  | {
-      format: ExportFormat;
-      includeHeader: boolean;
-      columns: string[];
-      rows: unknown[][];
-      pkColumns: string[];
-      tableName: string;
-      selectedRows: unknown[][];
-      /** TASK-007 (cycle Y) — declared in the return type; the value was
-       *  already computed below and consumed by both export click paths. */
-      hiddenColumns: string[];
-      dialect: "postgres" | "mysql" | "mssql" | "unknown";
-    }
-  | null {
-  if (!dom) return null;
-  const select = dom.exportFormat;
-  const headerCb = dom.exportHeader;
-  const format = select.value as ExportFormat;
-  const includeHeader = headerCb.checked;
-  const r = currentStatement;
-  if (!r || !r.result) return null;
-  // sql-where uses the grid's selection (rendered model + AG Grid selection);
-  // other formats always use the statement rows (full result set).
-  const selected: unknown[][] = [];
-  if (format === "sql-where" && gridApi) {
-    const selNodes = gridApi.getSelectedRows() as Array<Record<string, unknown>>;
-    if (selNodes.length > 0) {
-      for (const obj of selNodes) {
-        const row: unknown[] = [];
-        for (const s of currentSpecs) {
-          row.push(obj[s.field]);
-        }
-        selected.push(row);
-      }
-    }
-  }
-  // Derive hiddenColumns from the column specs so exports skip any
-  // column the grid has visually hidden. The serializer already supports
-  // `hiddenColumns`. Building it from specs keeps the export path in sync
-  // with whatever the grid shows: any column with `spec.hidden` is
-  // excluded from TSV/CSV/JSON/XML and from generated UPDATE/INSERT SET
-  // clauses.
-  //
-  // A7: this list is matched against `r.result.columns` (the RAW column
-  // name list from the wire, which can contain duplicates for a query
-  // like `SELECT a.id, b.id`) — so it must use `headerName` (the
-  // display/raw name), NOT `field` (TASK-003's deduped unique key like
-  // "id__2", which would never appear in the raw columns array and so
-  // would never match anything). This is the ONLY hiddenColumns/field
-  // site converted this wave — see task Discussion.
-  const hiddenColumns = currentSpecs
-    .filter((s) => s.hidden === true)
-    .map((s) => s.headerName);
-  return {
-    format,
-    includeHeader,
-    columns: r.result.columns,
-    rows: r.result.rows,
-    pkColumns: [],
-    tableName: "results",
-    selectedRows: selected,
-    hiddenColumns,
-    dialect: resolveSqlDialect(),
-  };
+/** Database values of a grid row; null for one added here and not saved yet. */
+function originalRowOf(data: Record<string, unknown> | undefined): unknown[] | null {
+  const source = serverIndexByRowId.get(data?.__rowId as number);
+  return (source === undefined ? undefined : currentStatement?.result?.rows[source]) ?? null;
 }
 
-function onExportCopyClick(): void {
-  const input = readExportInput();
-  if (!input) return;
-  // Fix R1: serializeExport is contracted to never throw (R1 makes
-  // serializeSqlUpdates degrade safely on empty PK), but defensive
-  // logging is cheap and protects against future regression.
-  // Forward hiddenColumns so any column the grid has visually hidden
-  // stays out of the exported file.
-  try {
-    const text = serializeExport(
-      input.format,
-      input.columns,
-      input.rows,
-      {
-        includeHeader: input.includeHeader,
-        tableName: input.tableName,
-        pkColumns: input.pkColumns,
-        selectedRows: input.selectedRows,
-        hiddenColumns: input.hiddenColumns,
-        dialect: input.dialect,
-      },
-    );
-    postToHost({ type: "copy", text });
-  } catch (err) {
-    console.error("VSKit export copy failed:", err);
-  }
-}
-function onExportFileClick(): void {
-  const input = readExportInput();
-  if (!input) return;
-  // Same defensive contract as onExportCopyClick — see comment there.
-  // Forward hiddenColumns (any column the grid has visually hidden).
-  try {
-    const text = serializeExport(
-      input.format,
-      input.columns,
-      input.rows,
-      {
-        includeHeader: input.includeHeader,
-        tableName: input.tableName,
-        pkColumns: input.pkColumns,
-        selectedRows: input.selectedRows,
-        hiddenColumns: input.hiddenColumns,
-        dialect: input.dialect,
-      },
-    );
-    postToHost({ type: "exportFile", format: input.format, text });
-  } catch (err) {
-    console.error("VSKit export file failed:", err);
-  }
+/** Export the whole result; for sql-where the selected rows, when there are any. */
+function exportFromToolbar(to: "clipboard" | "file"): void {
+  const result = currentStatement?.result;
+  if (!dom || !result) return;
+  const format = dom.exportFormat.value as ExportFormat;
+  const hiddenIndices = currentSpecs.flatMap((s, i) => (s.hidden === true ? [i] : []));
+  const selected =
+    format === "sql-where" && gridApi
+      ? (gridApi.getSelectedRows() as Array<Record<string, unknown>>)
+      : [];
+  if (selected.length > 0) postGridRows(to, selected, hiddenIndices);
+  else postExport(to, result.columns, result.rows, hiddenIndices);
 }
 
-/** Serialize copied cells in the toolbar's selected format (tsv by default)
- *  and post them to the host clipboard. `columns` lines up with each row. */
-function postCellCopy(columns: string[], rows: unknown[][]): void {
-  if (!dom) return;
-  const text = serializeExport(
-    dom.exportFormat.value as ExportFormat,
-    columns,
-    rows,
-    {
-      includeHeader: dom.exportHeader.checked,
-      tableName: "results",
-      pkColumns: [],
-      dialect: resolveSqlDialect(),
-    },
+/** Copy or export grid rows with every column in place, so SQL can still name
+ *  the row's key when that column is hidden or outside the copied cells. */
+function postGridRows(
+  to: "clipboard" | "file",
+  rows: Array<Record<string, unknown> | undefined>,
+  hiddenIndices: number[],
+): void {
+  postExport(
+    to,
+    currentSpecs.map((s) => s.headerName),
+    rows.map((r) => currentSpecs.map((s) => r?.[s.field] ?? null)),
+    hiddenIndices,
+    rows.map(originalRowOf),
   );
-  postToHost({ type: "copy", text });
+}
+
+/** SQL is written by the host, which knows the table; the rest right here. */
+function postExport(
+  to: "clipboard" | "file",
+  columns: string[],
+  rows: unknown[][],
+  hiddenIndices: number[],
+  originalRows?: Array<unknown[] | null>,
+): void {
+  if (!dom) return;
+  const format = dom.exportFormat.value as ExportFormat;
+  // A cell left to its database default has no value yet; only INSERT and
+  // UPDATE can say DEFAULT.
+  if (!/^sql-(inserts|updates)/.test(format)) {
+    rows = rows.map((row) => row.map((v) => (isDefaultValueMarker(v) ? null : v)));
+  }
+  if (format.startsWith("sql-")) {
+    postToHost({
+      type: "exportRows",
+      to,
+      index: activeTab,
+      format,
+      columns,
+      rows,
+      hiddenIndices,
+      ...(originalRows ? { originalRows } : {}),
+    });
+    return;
+  }
+  const text = serializeExport(format, columns, rows, {
+    includeHeader: dom.exportHeader.checked,
+    tableName: "results",
+    pkColumns: [],
+    hiddenIndices,
+  });
+  postToHost(to === "file" ? { type: "exportFile", format, text } : { type: "copy", text });
 }
 
 function copySelectionToHost(): void {
@@ -4181,16 +4128,10 @@ function copySelectionToHost(): void {
     if (node?.data) selected = [node.data as Record<string, unknown>];
   }
   if (selected.length === 0) return;
-  const visibleSpecs = currentSpecs.filter((s) => s.hidden !== true);
-  const cols =
-    visibleSpecs.length > 0
-      ? visibleSpecs.map((c) => ({ field: c.field, name: c.headerName }))
-      : Object.keys(selected[0])
-          .filter((k) => k !== "__rowId")
-          .map((k) => ({ field: k, name: k }));
-  postCellCopy(
-    cols.map((c) => c.name),
-    selected.map((r) => cols.map((c) => r[c.field] ?? null)),
+  postGridRows(
+    "clipboard",
+    selected,
+    currentSpecs.flatMap((c, i) => (c.hidden === true ? [i] : [])),
   );
 }
 
@@ -4220,20 +4161,15 @@ function copyCellRangeToHost(range: CellRange): void {
     (i) => i >= colStart && i <= colEnd,
   );
   if (colsInRange.length === 0) return;
-  const rowsOut: unknown[][] = [];
+  const rowsOut: Array<Record<string, unknown> | undefined> = [];
   for (let r = startRow; r <= endRow; r++) {
-    const node = gridApi.getDisplayedRowAtIndex(r);
-    const data = node?.data as Record<string, unknown> | undefined;
-    const row: unknown[] = [];
-    for (const c of colsInRange) {
-      const field = currentSpecs[c]?.field;
-      row.push(field ? data?.[field] ?? null : null);
-    }
-    rowsOut.push(row);
+    rowsOut.push(gridApi.getDisplayedRowAtIndex(r)?.data as Record<string, unknown> | undefined);
   }
-  postCellCopy(
-    colsInRange.map((c) => currentSpecs[c].headerName),
+  const copied = new Set(colsInRange);
+  postGridRows(
+    "clipboard",
     rowsOut,
+    currentSpecs.flatMap((_, i) => (copied.has(i) ? [] : [i])),
   );
 }
 

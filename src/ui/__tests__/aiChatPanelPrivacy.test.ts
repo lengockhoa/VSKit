@@ -27,11 +27,11 @@ vi.mock("vscode", () => ({
   },
   ViewColumn: { Active: 1 },
   workspace: { workspaceFolders: undefined },
-  EventEmitter: vi.fn().mockImplementation(() => ({
+  EventEmitter: vi.fn(function () { return {
     event: vi.fn(),
     fire: vi.fn(),
     dispose: vi.fn(),
-  })),
+  }; }),
 }));
 
 // src/ui/__tests__/aiChatPanelPrivacy.test.ts — TASK-004 privacy regression

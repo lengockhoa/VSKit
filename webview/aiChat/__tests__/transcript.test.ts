@@ -114,6 +114,10 @@ function byKey(key: string): HTMLElement | null {
   return container.querySelector<HTMLElement>(`[data-chat-key="${key}"]`);
 }
 
+/** Fake clock without the frame callbacks: `rafQueue` drives those. */
+const fakeTimers = (): void =>
+  void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+
 beforeEach(() => {
   document.body.innerHTML = "";
   container = document.createElement("div");
@@ -164,7 +168,7 @@ describe("transcript — case 1: one stable node per messageId", () => {
   });
 
   it("coalesces a delta burst into a single deferred paint", () => {
-    vi.useFakeTimers();
+    fakeTimers();
     let { state, next } = openTurn();
     state = streamText(state, next++, "a");
     renderer.render(state);
@@ -724,7 +728,7 @@ describe("transcript — TASK-CHATUX-W5-2 ≤30fps stream paint", () => {
   });
 
   it("#1 burst coalescing: 5 rapid updates produce exactly 1 flush", () => {
-    vi.useFakeTimers();
+    fakeTimers();
     const paintSpy = vi.spyOn(Element.prototype, "replaceChildren");
     const { state, next } = openTurn();
     renderer.render(state);
@@ -747,7 +751,7 @@ describe("transcript — TASK-CHATUX-W5-2 ≤30fps stream paint", () => {
   });
 
   it("#2 interval boundary: an update ≥33ms after the last flush uses the rAF path", () => {
-    vi.useFakeTimers();
+    fakeTimers();
     const { state, next } = openTurn();
     renderer.render(state);
     let s = streamText(state, next, "first");
@@ -766,7 +770,7 @@ describe("transcript — TASK-CHATUX-W5-2 ≤30fps stream paint", () => {
   });
 
   it("#3 fallback preserved: without requestAnimationFrame paints flush via setTimeout", () => {
-    vi.useFakeTimers();
+    fakeTimers();
     vi.stubGlobal("requestAnimationFrame", undefined);
     const { state, next } = openTurn();
     renderer.render(state);

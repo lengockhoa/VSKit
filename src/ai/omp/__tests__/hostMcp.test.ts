@@ -20,18 +20,17 @@ vi.mock("vscode", () => ({
   window: { createWebviewPanel: vi.fn() },
   ViewColumn: { Active: 1 },
   workspace: { workspaceFolders: undefined },
-  EventEmitter: vi.fn().mockImplementation(() => ({
+  EventEmitter: vi.fn(function () { return {
     event: vi.fn(),
     fire: vi.fn(),
     dispose: vi.fn(),
-  })),
+  }; }),
 }));
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as http from "node:http";
 
 import { createHostMcp, type HostMcp } from "../hostMcp";
-import { DB_TOOL_DENIED_MESSAGE } from "../../ui/aiChatPanel";
 import { createMcpExtensionRegistry } from "../mcpExtensionRegistry";
 import type {
   CuratedMcpTool,

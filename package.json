@@ -2,7 +2,7 @@
   "name": "vskit",
   "displayName": "VSKit — Run SQL from VS Code",
   "description": "Run SQL against PostgreSQL, MySQL/MariaDB and SQL Server directly from VS Code. Cmd+Enter (macOS) / Ctrl+Enter (Win/Linux) executes the selected statement.",
-  "version": "1.56.0",
+  "version": "1.57.0",
   "publisher": "lengockhoa",
   "engines": {
     "vscode": "^1.75.0"
@@ -849,19 +849,28 @@
   },
   "devDependencies": {
     "@types/vscode": "1.75.0",
-    "@vscode/vsce": "^3.0.0",
-    "esbuild": "^0.24.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "jsdom": "^29.1.1",
     "monaco-editor": "^0.58.0",
     "typescript": "^5.4.5",
-    "vitest": "^1.6.0"
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^9.0.3",
     "@types/pg": "^8.11.0",
     "ag-grid-community": "^36.1.0",
-    "mysql2": "^3.10.0",
+    "mysql2": "^3.27.0",
     "pg": "^8.11.5",
-    "tedious": "^18.6.1"
+    "tedious": "^20.6.0"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "^11.0.22"
+    },
+    "monaco-editor": {
+      "dompurify": "^3.5.2"
+    }
   }
 }

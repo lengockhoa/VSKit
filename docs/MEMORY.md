@@ -60,6 +60,8 @@
 - Previous session completed the VSKit identity conversion and released `v1.55.7`; this follow-up shipped `v1.55.8` to GitHub. Marketplace remains paused. No VS Code install/reload or database service changes were performed.
 
 
+- [2026-12-25] Constraint: `tedious` stays on 20.x or newer (19.x has GHSA-2mw9-3rwf-qwcg). It needs `Promise.withResolvers` and `AbortSignal.any`, which older VS Code versions lack; `esbuild.js` swaps in `src/core/nodeCompat.ts`. After a driver update, load `dist/extension.js` and connect on Node 16, 18 and 20, not only the development Node.
+- [2026-12-25] Constraint: SQL Server statements without parameters go through `execSqlBatch`. `sp_executesql` gives each call its own scope, which loses `#temp` tables and `SET` options and rejects `BEGIN TRANSACTION`.
 - [2026-12-24] Decision: the SQL Console editor is Monaco (`monaco-editor`, devDependency, bundled by esbuild into `dist/consolePanel.js` + `dist/consoleEditorWorker.js`). Owner request; supersedes the 2026-09-09 dependency-free textarea + overlay. `webview/sqlHighlight.ts` stays for the results banner and AI chat only. Never rebuild the Console shell on a host `state`: it would drop undo, selection and focus. Host text older than the last posted `revision` is ignored.
 - [2026-09-09] Constraint: The active namespace picker is shared across status bar, Console toolbar, and SQL file editor title menu. `ConnectionManager` reads the per-connection `ActiveSchemaStore` dynamically at execution time and prepends PostgreSQL `SET search_path`; do not duplicate namespace state in webviews or rewrite user SQL.
 

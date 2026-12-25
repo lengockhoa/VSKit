@@ -46,11 +46,9 @@ const UTC_SESSION_SQL = "SET time_zone = '+00:00'";
  * failure surfaces agree on one 10-second budget (ADR §5 SLO-1).
  *
  * Why a `Promise.race` at the checkout choke point instead of an
- * `acquireTimeout` pool option: mysql2 3.23.4 (the pinned driver) does NOT
- * support that option — it logs "Ignoring invalid configuration option
- * passed to Connection: acquireTimeout" and queues forever anyway (measured;
- * recorded in ADR §7 `## Probe: MySQL`). The wrapper is the real,
- * driver-agnostic bound; it is injected short by the DB-free suite via
+ * `acquireTimeout` pool option: mysql2 has no such option — it queues forever
+ * anyway (ADR §7 `## Probe: MySQL`) and warns that passing it will become an
+ * error. The wrapper is the only bound; it is injected short by the DB-free suite via
  * `setPoolAcquireTimeoutMsForTests` so the queue-bound test never waits a
  * real 10s.
  */
@@ -94,6 +92,12 @@ function boundedCleanup(promise: Promise<unknown>): Promise<CleanupOutcome> {
       (timer as unknown as { unref?: () => void }).unref?.();
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/** Same machine (also an SSH tunnel's local end): nobody sits on the path. */
+function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 }
 
 type MySqlRow = any[];
@@ -207,12 +211,6 @@ export class MySqlAdapter implements DbAdapter {
     this.closed = false;
 
     const ssl = resolveSslOptions(this.cfg);
-    // TASK-ARP05-002 — the declared pool acquire bound. mysql2 3.23.4 does
-    // not implement the option (one console warning at createPool, measured;
-    // see ADR §7 `## Probe: MySQL`); the ENFORCED bound is the
-    // Promise.race at getConnectionWithUtcSession() below. The option stays
-    // on the factory so the declared contract is greppable and future
-    // mysql2 versions that honour it converge with the wrapper.
     const poolOptions = {
       host: this.cfg.host,
       port: this.cfg.port,
@@ -229,15 +227,18 @@ export class MySqlAdapter implements DbAdapter {
       // (see withUtcSession), display, DISTINCT typed values and requery
       // filters all agree on one UTC contract.
       timezone: "Z",
+      // Keep what the server sent: a JS Date drops microseconds and turns
+      // MySQL's zero dates into an invalid date, and a JS number rounds
+      // BIGINT values beyond 2^53 (those arrive as strings instead).
+      dateStrings: true,
+      supportBigNumbers: true,
       // The adapter splits scripts itself, so server-side multi-statements are
       // intentionally not enabled.
       multipleStatements: false,
-      // TASK-ARP05-002 — declared acquire bound (see
-      // POOL_ACQUIRE_TIMEOUT_MS). The enforced bound is the Promise.race
-      // inside getConnectionWithUtcSession(); mysql2 3.23.4 ignores this
-      // option (one console warning at createPool) and future drivers that
-      // honour it will converge with the wrapper.
-      acquireTimeout: POOL_ACQUIRE_TIMEOUT_MS,
+      // MySQL 8 logins without TLS fetch the server's public key first. Only a
+      // loopback connection has no network path on which that key can be
+      // swapped to recover the password; elsewhere the driver refuses.
+      allowPublicKeyRetrieval: isLoopbackHost(this.cfg.host),
       // ssl shape mysql2 SSLOptions: { ca, cert, key, rejectUnauthorized,
       // checkServerIdentity }. checkHostname là field nội bộ — strip.
       ...(ssl
@@ -251,7 +252,7 @@ export class MySqlAdapter implements DbAdapter {
             },
           }
         : {}),
-    } satisfies PoolOptions & Record<string, unknown>;
+    } satisfies PoolOptions & { allowPublicKeyRetrieval: boolean };
     const pool = mysql.createPool(
       poolOptions as Parameters<typeof mysql.createPool>[0],
     );
@@ -267,6 +268,13 @@ export class MySqlAdapter implements DbAdapter {
     } catch (error) {
       await pool.end().catch(() => undefined);
       this.pool = null;
+      if ((error as { code?: unknown }).code === "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") {
+        throw new Error(
+          "VSKit: this MySQL server needs an encrypted connection to receive your password safely. " +
+            "Edit the connection, turn on SSL (mode \"require\" is enough) and connect again.",
+          { cause: error },
+        );
+      }
       throw error;
     }
   }
@@ -533,7 +541,8 @@ export class MySqlAdapter implements DbAdapter {
     const columns = await this.query(
       `SELECT column_name AS name,
               data_type AS dataType,
-              is_nullable AS isNullable
+              is_nullable AS isNullable,
+              extra AS extra
          FROM information_schema.columns
          WHERE table_schema = ? AND table_name = ?
          ORDER BY ordinal_position`,
@@ -558,6 +567,8 @@ export class MySqlAdapter implements DbAdapter {
         nullable: String(row.isNullable).toUpperCase() === "YES",
       };
       if (primaryKeyNames.has(info.name)) info.isPrimaryKey = true;
+      // "VIRTUAL GENERATED"; MySQL 8's DEFAULT_GENERATED is a plain default.
+      if (/\bGENERATED\b/i.test(String(row.extra ?? ""))) info.generated = "computed";
       return info;
     });
   }
@@ -651,7 +662,8 @@ export class MySqlAdapter implements DbAdapter {
       const text = statement.text.trim();
       if (!text) continue;
       const startedAt = Date.now();
-      const [rows, fields] = await connection.query(text);
+      // By position: two columns may share a name.
+      const [rows, fields] = await connection.query({ sql: text, rowsAsArray: true });
       const columns = Array.isArray(fields) ? fields.map((field) => field.name) : [];
       results.push({
         columns,

@@ -67,18 +67,18 @@ vi.mock("pg", () => {
     connect: vi.fn(() => Promise.resolve(fakeClient)),
     end: vi.fn(() => Promise.resolve()),
   };
-  const PoolCtor = vi.fn(() => fakePool);
+  const PoolCtor = vi.fn(function () { return fakePool; });
   // ClientCtor is referenced via the `Client` import below; its return value
   // can be swapped per test by reassigning ClientCtor.mockImplementation.
   // The adapter's cancelActiveQuery() path uses `new Client(...)` to open
   // a dedicated one-off connection for pg_cancel_backend, so the constructor
   // must be a vi.fn we can inspect and override in tests.
   const ClientCtor = vi.fn();
-  ClientCtor.mockImplementation(() => ({
+  ClientCtor.mockImplementation(function () { return {
     connect: vi.fn(() => Promise.resolve()),
     query: vi.fn(() => Promise.resolve({ rows: [] })),
     end: vi.fn(() => Promise.resolve()),
-  }));
+  }; });
   return { Pool: PoolCtor, Client: ClientCtor };
 });
 
@@ -347,7 +347,7 @@ describe("PostgresAdapter — cancelActiveQuery (TASK-RLX-001)", () => {
       processID: pid,
     };
     pool.connect = vi.fn(() => Promise.resolve(checkedOut));
-    clientCtor().mockImplementation(() => dedicated);
+    clientCtor().mockImplementation(function () { return dedicated; });
     return { pool, checkedOut, releaseFirst };
   }
 
@@ -548,7 +548,7 @@ describe("PostgresAdapter — cancelActiveQuery overlap race (TASK-RLX-001 fix r
     const a = hangableClient(11);
     const b = hangableClient(22);
     const pool = wireTwoClients(a.client, b.client);
-    clientCtor().mockImplementation(() => dedicated);
+    clientCtor().mockImplementation(function () { return dedicated; });
 
     // A (pid 11) checks out first, then B (pid 22) — both in flight.
     const runA = adapter.runQuery("SELECT 1; SELECT 2");
@@ -597,7 +597,7 @@ describe("PostgresAdapter — cancelActiveQuery overlap race (TASK-RLX-001 fix r
     const a = hangableClient(11);
     const b = hangableClient(22);
     wireTwoClients(a.client, b.client);
-    clientCtor().mockImplementation(() => dedicated);
+    clientCtor().mockImplementation(function () { return dedicated; });
 
     const runA = adapter.runQuery("SELECT 1; SELECT 2");
     const runB = adapter.runQuery("SELECT 3; SELECT 4");
@@ -633,7 +633,7 @@ describe("PostgresAdapter — cancelActiveQuery overlap race (TASK-RLX-001 fix r
     const a = hangableClient(11);
     const b = hangableClient(22);
     const pool = wireTwoClients(a.client, b.client);
-    clientCtor().mockImplementation(() => dedicated);
+    clientCtor().mockImplementation(function () { return dedicated; });
 
     const runA = adapter.runQuery("SELECT 1; SELECT 2");
     const runB = adapter.runQuery("SELECT 3; SELECT 4");
@@ -848,7 +848,7 @@ describe("PostgresAdapter — ARP-05.1 resilience pins (TASK-ARP05-001)", () => 
     const adapter = new PostgresAdapter(cfg(), "pw");
     await adapter.connect();
     // Route every later `new Client(...)` to the inspectable dedicated client.
-    clientCtor().mockImplementation(() => dedicated);
+    clientCtor().mockImplementation(function () { return dedicated; });
 
     const pool = lastPool();
     // First rewired connect() hands the run's PID client (first statement

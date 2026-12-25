@@ -24,15 +24,17 @@
 import * as vscode from "vscode";
 import type {
   QueryRunner,
+  ResultOrigin,
   StatementResult,
 } from "../core/queryRunner";
-import type { DbTransaction, QueryResult } from "../adapters/types";
+import type { ColumnInfo, DbTransaction, QueryResult } from "../adapters/types";
 import { pickResult } from "../core/queryRunner";
 import type {
   HostMessage,
   StateMessage,
   WebviewMessage,
   ExportFileMessage,
+  ExportRowsMessage,
   RequeryMessage,
   RequestDistinctValuesMessage,
 } from "./messages";
@@ -43,7 +45,14 @@ import {
   quoteIdent,
   type Dialect,
 } from "../core/saveStatements";
-import { sqlLiteral, composeRequery } from "./resultsGridModel";
+import { bytesToHex, equalsPredicate } from "../core/sqlLiteral";
+import {
+  composeRequery,
+  quoteExportIdentifier,
+  serializeExport,
+  type SerializeOptions,
+} from "./resultsGridModel";
+import { findExportTarget } from "./exportTarget";
 import {
   buildFilterWhere,
   buildOrderByClause,
@@ -65,6 +74,9 @@ import {
 /** Page size used when a server-side filter/paging requery omits `limit`
  *  (matches the adapters' DEFAULT_BATCH_SIZE of 500). */
 const DEFAULT_PAGE_SIZE = 500;
+
+const RAN_ELSEWHERE =
+  "this result came from another connection or schema. Switch back to it, or run the query again here.";
 
 /**
  * BQ01-001 — narrow `DriverType` → `Dialect`. BigQuery's requery / save /
@@ -93,6 +105,15 @@ function toDialect(
 export interface SaveContext {
   /** Active driver ('postgres' | 'mysql' | 'mssql'); null when no connection. */
   getDriver(): ConnectionConfig["driver"] | null;
+  /** Where a statement run right now would go. */
+  getOrigin?(): ResultOrigin | undefined;
+  /** Columns of a table on the given connection; empty when there is no such
+   *  table, null when the connection is gone. */
+  describeTable?(
+    table: string,
+    schema: string | undefined,
+    connectionId: string,
+  ): Promise<ColumnInfo[] | null>;
   /** Whether the active connection uses the explicit manual-commit save flow. */
   getManualCommit?(): boolean;
   /** Return PK columns for the (schema, table) pair via DbAdapter.listColumns. */
@@ -376,8 +397,9 @@ export class ResultsPanel {
     // truth. The webview's tableName/pkColumns message is IGNORED (Fix R1
     // critical #1). Statements whose SQL has no FROM/INSERT/UPDATE have no
     // addressable table and trigger a hard refusal.
+    const dialect = this.liveDialect();
     for (const r of results) {
-      const parsed = parseFromClause(r.sql);
+      const parsed = parseFromClause(r.sql, dialect);
       if (
         parsed &&
         (!appendAware || r.index >= appendBase || !this.tableByStatement.has(r.index))
@@ -794,6 +816,7 @@ export class ResultsPanel {
     // If parse fails for any statement we drop its entry (graceful — the
     // save-edits handleSaveEdits already errors out on a missing entry
     // with a clear message).
+    const dialect = this.liveDialect();
     const newTableByStatement = new Map<
       number,
       { schema?: string; table: string }
@@ -807,7 +830,7 @@ export class ResultsPanel {
       // left the map EMPTY for every editor statement, so after any tab close
       // handleSaveEdits hard-refused with "has no addressable table" even
       // though the grid was editable.
-      const parsed = parseFromClause(r.sql);
+      const parsed = parseFromClause(r.sql, dialect);
       if (parsed) {
         newTableByStatement.set(i, parsed);
         continue;
@@ -1058,6 +1081,9 @@ export class ResultsPanel {
       case "exportFile":
         await this.handleExportFile(msg.format, msg.text);
         break;
+      case "exportRows":
+        await this.handleExportRows(msg);
+        break;
       case "saveEdits":
         await this.handleSaveEdits(
           msg.index,
@@ -1172,6 +1198,148 @@ export class ResultsPanel {
     }
   }
 
+  /** SQL copy/export: the rows come from the grid, the table, its key and its
+   *  column types from the database. */
+  private async handleExportRows(msg: ExportRowsMessage): Promise<void> {
+    const epoch = this.sessionEpoch;
+    const r = this.lastResults[msg.index];
+    const current = r?.result?.columns;
+    // The result was replaced after the click: the cells are no longer its own.
+    if (
+      !r ||
+      !current ||
+      current.length !== msg.columns.length ||
+      current.some((c, i) => c !== msg.columns[i])
+    ) {
+      return;
+    }
+    try {
+      const target = await this.describeExportTarget(r, new Set(msg.hiddenIndices));
+      if (this.isStaleSession(epoch)) return;
+      const text = serializeExport(msg.format, msg.columns, msg.rows, {
+        ...target,
+        // The WHERE describes the copied cells, not just their key.
+        ...(msg.format === "sql-where" ? { pkColumns: [] } : {}),
+        includeHeader: false,
+        hiddenIndices: msg.hiddenIndices,
+        ...(msg.originalRows ? { originalRows: msg.originalRows } : {}),
+      });
+      if (msg.to === "file") await this.handleExportFile(msg.format, text);
+      else await vscode.env.clipboard.writeText(text);
+    } catch (err) {
+      if (this.isStaleSession(epoch)) return;
+      const reason = err instanceof Error ? err.message : String(err);
+      void vscode.window.showErrorMessage(`VSKit: export failed — ${reason}`);
+    }
+  }
+
+  private async describeExportTarget(
+    r: StatementResult,
+    hidden: ReadonlySet<number>,
+  ): Promise<Pick<
+    SerializeOptions,
+    "tableName" | "pkColumns" | "dialect" | "columnTypes" | "readOnlyColumns" | "updatesUnavailable"
+  >> {
+    const origin = r.origin ?? this.saveContext?.getOrigin?.();
+    const dialect = origin?.driver;
+    const unknown = (updatesUnavailable: string) => ({
+      tableName: "results",
+      pkColumns: [],
+      ...(dialect ? { dialect } : {}),
+      updatesUnavailable,
+    });
+    if (!origin || !dialect || !this.saveContext?.describeTable) {
+      return unknown("no active connection");
+    }
+    if (dialect === "bigquery") {
+      return unknown("BigQuery tables have no enforced primary key");
+    }
+    const target = findExportTarget(r.sql, dialect);
+    if (!target) {
+      return unknown("the query is not a plain SELECT of columns from one table");
+    }
+    const schema = target.schema ?? origin.schema;
+    let known: ColumnInfo[] | null;
+    try {
+      known = await this.saveContext.describeTable(target.table, schema, origin.connectionId);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return unknown(`the table could not be read (${reason})`);
+    }
+    if (!known) return unknown("its connection no longer exists");
+    if (known.length === 0) return unknown(`table ${target.table} was not found`);
+
+    const stored = known;
+    const columns = r.result!.columns;
+    const resolve = (name: string): ColumnInfo | undefined =>
+      stored.find((c) => c.name === name) ??
+      // MySQL and SQL Server echo the name as the query spelled it.
+      (dialect === "postgres"
+        ? undefined
+        : stored.find((c) => c.name.toLowerCase() === name.toLowerCase()));
+    const columnTypes: Record<string, string> = {};
+    const readOnlyColumns: Record<string, "computed" | "identity"> = {};
+    const spelledAs = new Map<string, string>();
+    const written = new Set<string>();
+    columns.forEach((name, i) => {
+      const column = resolve(name);
+      // Not a stored column (ctid, …), or the second copy of one.
+      if (!column || (written.has(column.name) && !hidden.has(i))) {
+        readOnlyColumns[String(i)] = "computed";
+      } else if (column.generated) {
+        readOnlyColumns[String(i)] = column.generated;
+      }
+      if (!column) return;
+      if (!hidden.has(i)) written.add(column.name);
+      columnTypes[String(i)] = column.dataType;
+      if (!spelledAs.has(column.name)) spelledAs.set(column.name, name);
+    });
+    const quote = (name: string): string => quoteExportIdentifier(name, dialect);
+    const pk = stored.filter((c) => c.isPrimaryKey);
+    return {
+      tableName: (schema ? `${quote(schema)}.` : "") + quote(target.table),
+      pkColumns: pk.map((c) => spelledAs.get(c.name) ?? c.name),
+      dialect,
+      columnTypes,
+      readOnlyColumns,
+      ...(pk.length === 0
+        ? { updatesUnavailable: `table ${target.table} has no primary key` }
+        : {}),
+    };
+  }
+
+  /** True when running the statement now would reach another connection, or
+   *  its unqualified table in another schema. */
+  private ranElsewhere(r: StatementResult): boolean {
+    const now = this.saveContext?.getOrigin?.();
+    if (!r.origin || !this.saveContext?.getOrigin) return false;
+    if (now?.connectionId !== r.origin.connectionId) return true;
+    if (now.schema === r.origin.schema) return false;
+    return findExportTarget(r.sql, r.origin.driver)?.schema === undefined;
+  }
+
+  private liveDialect(): Dialect | undefined {
+    return toDialect(this.saveContext?.getDriver() ?? null) ?? undefined;
+  }
+
+  /** Declared types keyed by result-column position; undefined when unknown. */
+  private async positionalColumnTypes(
+    target: { schema?: string; table: string },
+    columns: readonly string[],
+  ): Promise<Record<string, string> | undefined> {
+    if (!this.saveContext?.listColumnTypes) return undefined;
+    try {
+      const byName = await this.saveContext.listColumnTypes(target.schema ?? "", target.table);
+      const out: Record<string, string> = {};
+      columns.forEach((name, i) => {
+        if (Object.hasOwn(byName, name)) out[String(i)] = byName[name]!;
+      });
+      return out;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * TASK-503 Fix R1 — Save edits. Host derives the table name FROM the
    * statement SQL via parseFromClause (webview-supplied tableName is
@@ -1237,6 +1405,15 @@ export class ResultsPanel {
       });
       return;
     }
+    if (this.ranElsewhere(r)) {
+      this.postMessage({
+        type: "saveResult",
+        index,
+        ok: false,
+        errors: [`Cannot save: ${RAN_ELSEWHERE}`],
+      });
+      return;
+    }
 
     // Critical #1: HOST derives table + pkColumns. Webview values are
     // ignored on purpose — VS Code webview is semi-trusted and a
@@ -1295,6 +1472,15 @@ export class ResultsPanel {
     const resolveServerIndex = (rowId: number): number =>
       serverIndexMap?.get(rowId) ?? rowId;
 
+    // Declared types decide how a value is written (0x… bytes, JSON, arrays).
+    // Usually already resolved by render(); fetched here when they are not.
+    const columnTypes =
+      edits.length === 0
+        ? undefined
+        : (this.columnTypesByStatement.get(index) ??
+          (await this.positionalColumnTypes(parsed, columns)));
+    if (this.isStaleSession(epoch)) return;
+
     // TASK-002 — Postgres no-PK lazy ctid resolver. Single collapsed
     // path: no fast-path that trusts a result-set `ctid` column (the
     // host never appends one — TASK-001 — and a user-named column
@@ -1345,6 +1531,7 @@ export class ResultsPanel {
         serverRows,
         rowIdsNeedingCtid,
         resolveServerIndex,
+        columnTypes,
       );
       if (!ctidRes.ok) {
         const reason =
@@ -1371,6 +1558,7 @@ export class ResultsPanel {
       ...(ctidByRowId ? { ctidByRowId } : {}),
       ...(serverIndexMap ? { serverIndexByRowId: serverIndexMap } : {}),
       ...(parsed.schema ? { schema: parsed.schema } : {}),
+      ...(columnTypes ? { columnTypes } : {}),
     });
 
     // Refusal from build (no_pk / invalid_identifier). Banner with reason.
@@ -1745,6 +1933,10 @@ export class ResultsPanel {
       reply([], false, `No statement at index ${index}.`);
       return;
     }
+    if (this.ranElsewhere(r)) {
+      reply([], false, `Distinct values unavailable: ${RAN_ELSEWHERE}`);
+      return;
+    }
     const key = `${index}::${column}`;
     const cached = this.distinctCache.get(key);
     if (cached) {
@@ -1971,6 +2163,10 @@ export class ResultsPanel {
       );
       return;
     }
+    if (this.ranElsewhere(r)) {
+      void vscode.window.showErrorMessage(`VSKit: requery refused — ${RAN_ELSEWHERE}`);
+      return;
+    }
     // FIX R1 critical #3 — close the previous batched cursor before
     // starting a new requery. Postgres pool max=1: a leaked cursor holds
     // the client until close(), blocking the next query with a connect
@@ -1998,6 +2194,7 @@ export class ResultsPanel {
       next[index] = {
         index: r.index,
         sql: r.sql,
+        ...(r.origin ? { origin: r.origin } : {}),
         status: "error",
         result: undefined,
         error: `Invalid ORDER BY: ${parsed.error}`,
@@ -2111,6 +2308,7 @@ export class ResultsPanel {
       const runningEntry: StatementResult = {
         index: r.index,
         sql: r.sql,
+        ...(r.origin ? { origin: r.origin } : {}),
         status: "running",
         result: r.result,
         batched: r.batched,
@@ -2215,6 +2413,7 @@ export class ResultsPanel {
       const newStmt: StatementResult = {
         index: r.index,
         sql: r.sql,
+        ...(r.origin ? { origin: r.origin } : {}),
         status: "done",
         result: newResult,
         batched: runResult.batched,
@@ -2239,7 +2438,7 @@ export class ResultsPanel {
       // Re-derive table map for the index — the wrapped SQL still
       // references the same table; parseFromClause on the original
       // keeps the addressable table valid.
-      const parsed = parseFromClause(r.sql);
+      const parsed = parseFromClause(r.sql, dialect ?? undefined);
       if (parsed) this.tableByStatement.set(r.index, parsed);
       else this.tableByStatement.delete(r.index);
       this.postMessage({
@@ -2267,6 +2466,7 @@ export class ResultsPanel {
         next[index] = {
           index: r.index,
           sql: r.sql,
+          ...(r.origin ? { origin: r.origin } : {}),
           status: "error",
           result: msg.append ? r.result : undefined,
           error: m,
@@ -2305,8 +2505,8 @@ export class ResultsPanel {
    * partial map indexed by rowId (serverRows index) for use by
    * buildSaveStatements to address UPDATE / DELETE statements directly.
    *
-   * Identifiers are quoted per dialect (postgres plain); values use
-   * sqlLiteral (single-quote doubling, NO backslash escape). Ambiguous
+   * Identifiers are quoted per dialect (postgres plain); values go through
+   * equalsPredicate, which knows the types without a usable `=`. Ambiguous
    * rows (multiple matches → ambiguous ctid) are REFUSED — that row is
    * dropped from the map so buildSaveStatements sees a missing ctid and
    * skips it with a warning.
@@ -2327,6 +2527,7 @@ export class ResultsPanel {
     serverRows: unknown[][],
     rowIds: number[],
     resolveServerIndex: (rowId: number) => number,
+    columnTypes: Readonly<Record<string, string>> | undefined,
   ): Promise<
     | { ok: true; map: ReadonlyMap<number, string> }
     | { ok: false; reason: "all_failed" | "ambiguous_only" }
@@ -2365,13 +2566,15 @@ export class ResultsPanel {
         for (let c = 0; c < columns.length && c < row.length; c++) {
           const col = columns[c];
           const v = row[c];
-          if (v === null || v === undefined) {
-            conds.push(`${quoteIdent(col, "postgres")} IS NULL`);
-          } else {
-            conds.push(
-              `${quoteIdent(col, "postgres")} IS NOT DISTINCT FROM ${sqlLiteral(v)}`,
-            );
-          }
+          conds.push(
+            equalsPredicate(
+              quoteIdent(col, "postgres"),
+              v,
+              "postgres",
+              columnTypes?.[String(c)],
+              "IS NOT DISTINCT FROM",
+            ),
+          );
         }
         const sql = `SELECT ctid FROM ${fullTable} WHERE ${conds.join(" AND ")}`;
         // A3 — runSql may return a batched (cursor) RunResult for a
@@ -2514,7 +2717,8 @@ function sanitizeCell(v: any, seen: WeakSet<object>): any {
     return v.toString();
   }
   if (t !== "object") return v;
-  if (v instanceof Date) return v.toISOString();
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+  if (v instanceof Uint8Array) return `0x${bytesToHex(v)}`;
   if (Array.isArray(v)) {
     if (seen.has(v)) return "[Circular]";
     seen.add(v);

@@ -274,7 +274,8 @@ describe("buildFilterWhere — typed values (cases 15-19)", () => {
       "`d` IN ('2024-03-01 10:30:00.000')",
     );
     expect(buildFilterWhere(filters, "mssql")).toBe(
-      "[d] IN ('2024-03-01 10:30:00.000')",
+      // T, not a space: SQL Server reads the space form by the login's language.
+      "[d] IN ('2024-03-01T10:30:00.000')",
     );
   });
 

@@ -122,12 +122,13 @@ describe.skipIf(!IT)("PostgresAdapter — integration", () => {
       LANGUAGE sql AS $$ SELECT i * 2 $$;
     `);
 
+    // PostgreSQL folds the unquoted names above to lower case.
     const tables = await adapter.listTables("public");
-    const found = tables.find((t) => t.name === "VSKit_it_orders");
+    const found = tables.find((t) => t.name === "vskit_it_orders");
     expect(found).toBeTruthy();
     expect(found!.schema).toBe("public");
 
-    const cols = await adapter.listColumns("VSKit_it_orders", "public");
+    const cols = await adapter.listColumns("vskit_it_orders", "public");
     const id = cols.find((c) => c.name === "id");
     expect(id).toBeTruthy();
     expect(id!.isPrimaryKey).toBe(true);
@@ -143,7 +144,7 @@ describe.skipIf(!IT)("PostgresAdapter — integration", () => {
 
     const routines = await adapter.listRoutines("public");
     const fn = routines.find(
-      (r) => r.name === "VSKit_it_double" && r.kind === "function",
+      (r) => r.name === "vskit_it_double" && r.kind === "function",
     );
     expect(fn).toBeTruthy();
     expect(fn!.schema).toBe("public");

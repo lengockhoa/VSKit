@@ -3,11 +3,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 vi.mock("vscode", () => ({
-  EventEmitter: vi.fn().mockImplementation(() => ({
+  EventEmitter: vi.fn(function () { return {
     event: () => ({ dispose: () => {} }),
     fire: vi.fn(),
     dispose: vi.fn(),
-  })),
+  }; }),
   window: {
     showInformationMessage: vi.fn(),
     showErrorMessage: vi.fn(),

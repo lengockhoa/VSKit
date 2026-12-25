@@ -1,6 +1,7 @@
 // src/adapters/__tests__/mysql.integration.test.ts
 // Integration tests for MySqlAdapter. Run only when VSKIT_IT=1.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ConnectionConfig } from "../../config/types";
 import { MySqlAdapter } from "../mysql";
 
 const IT = process.env.VSKIT_IT === "1";
@@ -10,7 +11,7 @@ const USER = process.env.VSKIT_MYSQL_USER ?? "VSKit";
 const PASS = process.env.VSKIT_MYSQL_PASS ?? "VSKitDevMysql_2026!";
 const DB = process.env.VSKIT_MYSQL_DB ?? "VSKit";
 
-function makeAdapter(password = PASS): MySqlAdapter {
+function makeAdapter(password = PASS, extra: Partial<ConnectionConfig> = {}): MySqlAdapter {
   return new MySqlAdapter(
     {
       id: "mysql-it",
@@ -20,6 +21,7 @@ function makeAdapter(password = PASS): MySqlAdapter {
       port: PORT,
       user: USER,
       database: DB,
+      ...extra,
     },
     password,
   );
@@ -49,6 +51,16 @@ describe.skipIf(!IT)("MySqlAdapter — integration", () => {
       await adapter.runQuery("DROP TABLE IF EXISTS VSKit_it_rows").catch(() => undefined);
       await adapter.close();
     }
+  });
+
+  it("login away from this machine needs TLS, says so, and works once SSL is on", async () => {
+    await adapter.runQuery("FLUSH PRIVILEGES"); // forget cached logins: the next one is a full one
+    // "127.1" reaches the same server but is not recognised as loopback.
+    const plain = makeAdapter(PASS, { host: "127.1" });
+    await expect(plain.connect()).rejects.toThrow(/turn on SSL/);
+    const tls = makeAdapter(PASS, { host: "127.1", sslMode: "require" });
+    await tls.connect();
+    await tls.close();
   });
 
   it("Test #1 — connect + SELECT 1 trả one column/row", async () => {

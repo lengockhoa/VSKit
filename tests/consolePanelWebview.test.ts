@@ -6,6 +6,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConsoleBundle, type ConsoleHarness, type Posted } from "./helpers/consoleBundle";
 
+// Real Monaco in jsdom: the whole suite running beside it makes it slow.
+vi.setConfig({ testTimeout: 30_000 });
+
 let h: ConsoleHarness;
 beforeEach(() => {
   h = loadConsoleBundle();
@@ -241,7 +244,7 @@ describe("SQL Console webview — suggestions", () => {
   it("asks the host for schema objects and accepts one with Enter", async () => {
     h.type("SELECT * FROM users u WHERE u.");
     h.editor.trigger("test", "editor.action.triggerSuggest", {});
-    await vi.waitFor(() => expect(h.posted("requestCompletions")).not.toEqual([]), 3000);
+    await vi.waitFor(() => expect(h.posted("requestCompletions")).not.toEqual([]), 10_000);
     const request = h.posted("requestCompletions").at(-1)!;
     expect(request).toMatchObject({
       documentText: "SELECT * FROM users u WHERE u.", cursorOffset: 30,
@@ -251,7 +254,7 @@ describe("SQL Console webview — suggestions", () => {
       requestId: request.requestId,
       items: [{ label: "email", kind: "column", detail: "text" }],
     });
-    await vi.waitFor(() => expect(suggestWidget()).toContain("email"), 3000);
+    await vi.waitFor(() => expect(suggestWidget()).toContain("email"), 10_000);
     // After a dot only object names make sense.
     expect(suggestWidget()).not.toContain("SELECT");
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -262,25 +265,25 @@ describe("SQL Console webview — suggestions", () => {
   it("offers keywords without a connection", async () => {
     h.type("SEL");
     h.editor.trigger("test", "editor.action.triggerSuggest", {});
-    await vi.waitFor(() => expect(h.posted("requestCompletions")).not.toEqual([]), 3000);
+    await vi.waitFor(() => expect(h.posted("requestCompletions")).not.toEqual([]), 10_000);
     h.host({
       type: "completionsResult",
       requestId: h.posted("requestCompletions").at(-1)!.requestId,
       items: [],
     });
-    await vi.waitFor(() => expect(suggestWidget()).toContain("SELECT"), 3000);
+    await vi.waitFor(() => expect(suggestWidget()).toContain("SELECT"), 10_000);
   });
 
   it("shows AI ghost text and accepts it with ArrowRight at the end", async () => {
     h.type("SELECT 1");
     h.editor.trigger("test", "editor.action.inlineSuggest.trigger", {});
-    await vi.waitFor(() => expect(h.posted("requestAutocomplete")).not.toEqual([]), 3000);
+    await vi.waitFor(() => expect(h.posted("requestAutocomplete")).not.toEqual([]), 10_000);
     const request = h.posted("requestAutocomplete").at(-1)!;
     expect(request).toMatchObject({ tabId: "tab-1", documentText: "SELECT 1", cursorOffset: 8 });
     h.host({
       type: "autocompleteResult", tabId: "tab-1", requestId: request.requestId, suffix: " FROM dual",
     });
-    await vi.waitFor(() => expect(document.querySelector(".ghost-text-decoration, .ghost-text")).toBeTruthy(), 3000);
+    await vi.waitFor(() => expect(document.querySelector(".ghost-text-decoration, .ghost-text")).toBeTruthy(), 10_000);
     // Monaco announces ghost text 50 ms after showing it and leaves that wait
     // as an unhandled "Canceled" rejection when the text goes away earlier.
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -292,11 +295,11 @@ describe("SQL Console webview — suggestions", () => {
     h.host(twoTabs());
     h.type("SELECT 1");
     h.editor.trigger("test", "editor.action.inlineSuggest.trigger", {});
-    await vi.waitFor(() => expect(h.posted("requestAutocomplete")).not.toEqual([]), 3000);
+    await vi.waitFor(() => expect(h.posted("requestAutocomplete")).not.toEqual([]), 10_000);
     h.host(twoTabs("tab-B"));
     await vi.waitFor(() => expect(h.posted("clearAutocomplete")).toEqual([
       { type: "clearAutocomplete", tabId: "tab-A" },
-    ]), 3000);
+    ]), 10_000);
   });
 });
 

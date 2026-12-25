@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.57.0] — 2026-12-25
+
+### Security
+
+- **Values can no longer break out of a SQL literal on MySQL.** A cell holding a backslash before a quote (such as `\' OR 1=1 -- `) could run as SQL in grid Save, the column filters and SQL export. Every one of these now escapes for the connected database.
+- Every package with a known vulnerability is updated or replaced: `npm audit` goes from 32 (4 critical) to 0.
+- MySQL without SSL no longer accepts the server's password-encryption key over the network, only from this machine. If a remote server needs it, VSKit now says to turn on SSL (mode `require` is enough).
+
+### Added
+
+- **SQL Updates copy/export writes real `UPDATE` statements**, one per row, found by primary key. The key column must be in the query result, but not in the cells you select. A row that cannot be written safely is skipped with a comment that says why.
+
+### Fixed
+
+- **SQL Server**: saving grid edits failed and left a transaction open. `#temp` tables, `SET` options and `BEGIN TRANSACTION` now last from one statement to the next, and a script that fails is rolled back.
+- **Dates, times, large integers and binary values are shown and exported as the database holds them.** PostgreSQL dates could show the previous day; timestamps shifted and lost microseconds; `infinity`, `NaN`, `bytea`, `interval` and `point` were garbled. MySQL large `BIGINT` values were rounded; `DATETIME(6)` lost digits. SQL Server `time` showed a 1970 date; `datetime2` lost digits. Binary cells now show as `0x…`.
+- Two result columns with the same name no longer collapse into one.
+- Saving, filtering or exporting a result that came from another connection or schema could use the wrong table. VSKit now refuses and says why.
+- Primary keys were looked up without the pinned schema.
+- MySQL `FLOAT` rows are found again when saving or filtering.
+- A cell set to DEFAULT was exported as a JSON object.
+
 ## [1.56.0] — 2026-12-24
 
 - **SQL Console now uses the Monaco editor**, the editor inside VS Code: SQL colours, line numbers, bracket matching and auto-close, find/replace, multi-cursor, comment toggle, folding, and undo that survives switching tabs. It follows the VS Code theme (live) and editor font settings. Run, Format and Save as SQL file are in the right-click menu; `Shift+Alt+F` formats.

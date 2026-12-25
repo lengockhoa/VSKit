@@ -21,6 +21,13 @@
 // KHÔNG sửa behavior formatCell.
 
 import { stripTrailingSemicolon } from "../core/text";
+import {
+  equalsPredicate,
+  isParsedJsonType,
+  sqlLiteral,
+  type LiteralDialect,
+} from "../core/sqlLiteral";
+import { isDefaultValueMarker } from "../core/saveStatements";
 import type { SqlDialect } from "../core/statementParser";
 import { formatBigQueryCell } from "../adapters/bigqueryPages";
 
@@ -558,71 +565,68 @@ export function formatDataCellForDialect(
 // canonical cell string from formatCell so what the user sees on screen is
 // what they export.
 
-/**
- * Quote-escape for SQL string literals.
- *
- * PORTABILITY (Fix R1): only single-quote is doubled. Backslash and the
- * C-style control escapes (`\n`, `\r`, `\t`) are NOT applied — PostgreSQL
- * (default standard_conforming_strings=on) and SQL Server treat backslash
- * literally, so pre-fix escaping silently corrupted data on those DBs
- * (a value `a\b` exported as `'a\\b'` and inserted `a\\b` instead of
- * `a\b`). MySQL interprets backslash escapes, but a non-escaped
- * portable literal is also valid there. Newlines / tabs / CRs are
- * embedded raw inside the quoted string — portable across PG, MSSQL,
- * MySQL. The .sql file is round-trippable without backslash-mangling.
- */
-export function sqlLiteral(v: unknown): string {
-  if (v === null || v === undefined) return "NULL";
-  if (typeof v === "number") {
-    if (Number.isNaN(v) || !Number.isFinite(v)) return "NULL";
-    return String(v);
-  }
-  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-  if (typeof v === "bigint") return v.toString();
-  if (v instanceof Date) return `'${v.toISOString().replace(/'/g, "''")}'`;
-  const s = String(v);
-  // Only single-quote doubling — no backslash / control-char escapes.
-  return `'${s.replace(/'/g, "''")}'`;
-}
+export { sqlLiteral };
 
 /** Exporter-local identifier quoting, dialect-aware. Bare identifiers pass
  * through UNQUOTED — byte-stable for the common case and valid on every
  * dialect (this is what keeps `UPDATE results SET name='x'` from breaking
  * under MySQL's default sql_mode, where ANSI `"name"` is a string literal).
- * Reserved words and anything non-bare (spaces, quotes, dots…) get
- * per-dialect quoting — postgres `"…"`, mysql `` `…` ``, mssql `[…]`.
- * The default (no dialect supplied) is postgres-style. */
+ * Reserved words, anything non-bare (spaces, quotes, dots…) and, on
+ * PostgreSQL, mixed-case names (it folds a bare name to lower case) get
+ * per-dialect quoting — postgres `"…"`, mysql/bigquery `` `…` ``, mssql
+ * `[…]`. The default (no dialect supplied) is postgres-style. */
 export function quoteExportIdentifier(
   name: string,
-  dialect: "postgres" | "mysql" | "mssql" | "unknown" = "postgres",
+  dialect: LiteralDialect = "postgres",
 ): string {
-  if (
-    /^[A-Za-z_][A-Za-z0-9_$]*$/.test(name) &&
-    !EXPORT_RESERVED_WORDS.has(name.toLowerCase())
-  ) {
+  const bare = dialect === "postgres" ? /^[a-z_][a-z0-9_$]*$/ : /^[A-Za-z_][A-Za-z0-9_$]*$/;
+  if (bare.test(name) && !EXPORT_RESERVED_WORDS.has(name.toLowerCase())) {
     return name;
   }
   if (dialect === "mysql") return "`" + name.replace(/`/g, "``") + "`";
+  if (dialect === "bigquery") {
+    return "`" + name.replace(/\\/g, "\\\\").replace(/`/g, "\\`") + "`";
+  }
   if (dialect === "mssql") return "[" + name.replace(/]/g, "]]") + "]";
   return `"${name.replace(/"/g, '""')}"`;
 }
 
-/** SQL keywords that break a bare (unquoted) identifier. Non-exhaustive on
- * purpose — the common column-name offenders, not a full grammar. Kept in
- * lowercase; reserved-word columns usually arrive lowercase but match
- * case-insensitively to be safe. */
-const EXPORT_RESERVED_WORDS: ReadonlySet<string> = new Set([
-  "all", "and", "any", "as", "asc", "begin", "between", "by", "case", "check",
-  "collate", "column", "constraint", "create", "cross", "current_date",
-  "current_time", "current_timestamp", "default", "delete", "desc", "distinct",
-  "drop", "else", "end", "except", "exists", "false", "for", "foreign",
-  "from", "full", "grant", "group", "having", "in", "index", "inner",
-  "insert", "intersect", "into", "is", "join", "key", "left", "like",
-  "limit", "natural", "not", "null", "offset", "on", "or", "order", "outer",
-  "primary", "references", "right", "select", "set", "table", "then", "true",
-  "union", "unique", "update", "using", "values", "view", "when", "where",
-  "with",
-]);
+/** SQL keywords that break a bare (unquoted) identifier on at least one of
+ * the supported databases. Matched case-insensitively. A word too many only
+ * costs a pair of quotes; a word too few produces SQL that does not run. */
+const EXPORT_RESERVED_WORDS: ReadonlySet<string> = new Set(
+  `accessible add all alter analyse analyze and any array as asc asensitive assert_rows_modified
+  asymmetric at authorization backup before begin between bigint binary blob both break browse bulk
+  by call cascade case cast change char character check checkpoint close clustered coalesce collate
+  collation column compute concurrently condition constraint contains containstable continue convert
+  create cross cube cume_dist current current_catalog current_date current_role current_schema
+  current_time current_timestamp current_user cursor database databases dbcc deallocate dec decimal
+  declare default deferrable define delayed delete dense_rank deny desc describe deterministic disk
+  distinct distinctrow distributed div do double drop dual dump each else elseif empty enclosed end
+  enum errlvl escape escaped except exclude exec execute exists exit explain external extract false
+  fetch file fillfactor first_value float following for force foreign freetext freetexttable freeze
+  from full fulltext function generated get goto grant group grouping groups hash having
+  high_priority holdlock identity identity_insert identitycol if ignore ilike in index infile
+  initially inner inout insensitive insert int integer intersect interval into is isnull iterate
+  join json_table key keys kill lag last_value lateral lead leading leave left like limit linear
+  lineno lines load localtime localtimestamp lock long longblob longtext lookup loop low_priority
+  match maxvalue mediumblob mediumint mediumtext merge mod modifies national natural new no
+  nocheck nonclustered not notnull nth_value ntile null nullif numeric of off offset offsets on only
+  open opendatasource openquery openrowset openxml optimize option optionally or order out outer
+  outfile over overlaps partition percent percent_rank pivot placing plan precision preceding
+  primary print proc procedure proto public purge qualify raiserror range rank read reads readtext
+  real reconfigure recursive references regexp release rename repeat replace replication require
+  resignal respect restore restrict return returning revert revoke right rlike rollback rollup row
+  row_number rowcount rowguidcol rows rule save schema schemas securityaudit select
+  semantickeyphrasetable semanticsimilaritydetailstable semanticsimilaritytable sensitive separator
+  session_user set setuser show shutdown signal similar smallint some spatial specific sql
+  sqlexception sqlstate sqlwarning ssl starting statistics stored straight_join struct symmetric
+  system system_user table tablesample terminated textsize then tinyblob tinyint tinytext to top
+  trailing tran transaction treat trigger true truncate try_convert tsequal unbounded undo union
+  unique unlock unnest unpivot unsigned update updatetext usage use user using utc_date utc_time
+  utc_timestamp values varbinary varchar varcharacter variadic varying verbose view virtual waitfor
+  when where while window with within writetext xor year_month write zerofill`.split(/\s+/),
+);
 
 /** True for values that belong to the set-filter (Blanks) group. */
 function isBlankFilterValue(value: unknown): boolean {
@@ -692,10 +696,20 @@ export interface SerializeOptions {
    * column names (`SELECT a.id, b.id`): hiding one position leaves the other
    * visible. Out-of-range and non-integer indices are skipped. */
   hiddenIndices?: number[];
-  /** SQL dialect for identifier quoting in the sql-updates / sql-where
-   * serializers. Bare identifiers stay unquoted on every dialect; reserved
-   * or spaced names get per-dialect quoting. `unknown`/unset → postgres. */
-  dialect?: "postgres" | "mysql" | "mssql" | "unknown";
+  /** SQL dialect for identifier quoting and literals in the sql-*
+   * serializers. `unknown`/unset → postgres-style names, portable values. */
+  dialect?: LiteralDialect;
+  /** Declared type per column position, when known. */
+  columnTypes?: Readonly<Record<string, string>>;
+  /** Positions the database fills in itself: `computed` can never be
+   * written, `identity` can be inserted (with permission) but not updated. */
+  readOnlyColumns?: Readonly<Record<string, "computed" | "identity">>;
+  /** Per row, the values as they are in the database: `rows` may carry
+   * unsaved edits. `null` = the row is not in the database yet. Absent =
+   * `rows` are the database values. */
+  originalRows?: ReadonlyArray<unknown[] | null>;
+  /** sql-updates: why no UPDATE can be written for this result at all. */
+  updatesUnavailable?: string;
 }
 
 /** Build a Set<number> of indices to KEEP from `columns` — every column
@@ -862,6 +876,51 @@ export function serializeJson(
   return JSON.stringify({ columns: cols, rows: rs });
 }
 
+/** Positions in a row that are exported (nothing hidden = all of them). */
+function visiblePositions(columns: string[], opts: SerializeOptions): number[] {
+  return resolveKeepIndices(columns, opts) ?? columns.map((_, i) => i);
+}
+
+/** Literal of cell `row[i]`. JSON columns arrive parsed, so an untouched
+ * string is a JSON string and needs its quotes; one the user typed is JSON
+ * text when it parses as such. */
+function exportLiteral(
+  row: unknown[],
+  i: number,
+  opts: SerializeOptions,
+  original?: unknown[] | null,
+): string {
+  const type = opts.columnTypes?.[String(i)];
+  let v = row[i];
+  if (isDefaultValueMarker(v)) return "DEFAULT";
+  if (typeof v === "string" && isParsedJsonType(type, opts.dialect)) {
+    const edited = original !== undefined && original?.[i] !== v;
+    if (!edited || !isJsonText(v)) v = JSON.stringify(v);
+  }
+  return sqlLiteral(v, opts.dialect, type);
+}
+
+function isJsonText(s: string): boolean {
+  try {
+    JSON.parse(s);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** SQL Server fills these in itself whatever the metadata says. */
+function readOnlyKind(
+  i: number,
+  opts: SerializeOptions,
+): "computed" | "identity" | undefined {
+  const type = opts.columnTypes?.[String(i)];
+  if (opts.dialect === "mssql" && /^(timestamp|rowversion)$/i.test(type ?? "")) {
+    return "computed";
+  }
+  return opts.readOnlyColumns?.[String(i)];
+}
+
 /** Serialize to INSERT statements. `multirow=true` emits ONE INSERT with
  * comma-separated tuples; otherwise one INSERT per row. */
 export function serializeSqlInserts(
@@ -870,38 +929,74 @@ export function serializeSqlInserts(
   opts: SerializeOptions & { multirow?: boolean },
 ): string {
   if (rows.length === 0) return "";
-  const keep = resolveKeepIndices(columns, opts);
-  const visibleCols = keep ? keep.map((i) => columns[i]) : columns;
-  const colList = visibleCols.join(", ");
-  if (opts.multirow) {
-    const tuples = rows.map(
-      (row) =>
-        `(${
-          keep
-            ? keep.map((i) => sqlLiteral(row[i] ?? null)).join(", ")
-            : row.map(sqlLiteral).join(", ")
-        })`,
-    );
-    return `INSERT INTO ${opts.tableName} (${colList}) VALUES ${tuples.join(", ")};`;
+  const keep = visiblePositions(columns, opts).filter(
+    (i) => readOnlyKind(i, opts) !== "computed",
+  );
+  if (keep.length === 0) return sqlComment("no INSERT statements: no column can be written");
+  const colList = keep.map((i) => quoteExportIdentifier(columns[i], opts.dialect)).join(", ");
+  const tuples = rows.map(
+    (row, r) =>
+      `(${keep.map((i) => exportLiteral(row, i, opts, opts.originalRows?.[r])).join(", ")})`,
+  );
+  const hasIdentity = keep.some((i) => readOnlyKind(i, opts) === "identity");
+  const overriding =
+    hasIdentity && opts.dialect === "postgres" ? " OVERRIDING SYSTEM VALUE" : "";
+  const head = `INSERT INTO ${opts.tableName} (${colList})${overriding} VALUES `;
+  let out: string[];
+  if (!opts.multirow) out = tuples.map((t) => `${head}${t};`);
+  else {
+    // SQL Server refuses more than 1000 rows in one VALUES list.
+    const size = opts.dialect === "mssql" ? 1000 : tuples.length;
+    out = [];
+    for (let i = 0; i < tuples.length; i += size) {
+      out.push(`${head}${tuples.slice(i, i + size).join(", ")};`);
+    }
   }
-  return rows
-    .map((row) => {
-      const vals = keep
-        ? keep.map((i) => sqlLiteral(row[i] ?? null)).join(", ")
-        : row.map(sqlLiteral).join(", ");
-      return `INSERT INTO ${opts.tableName} (${colList}) VALUES (${vals});`;
-    })
-    .join("\n");
+  if (hasIdentity && opts.dialect === "mssql") {
+    out.unshift(`SET IDENTITY_INSERT ${opts.tableName} ON;`);
+    out.push(`SET IDENTITY_INSERT ${opts.tableName} OFF;`);
+  }
+  return out.join("\n");
 }
 
-/** Serialize to UPDATE statements — SET on non-PK columns, WHERE on PK.
- *
- * R2: when the SET list would be empty (empty PK + no non-key cols, or
- * PK covers the whole schema), the row is SKIPPED and a SQL comment
- * `-- row N skipped: no non-key columns to update` is emitted. The
- * pre-R2 implementation emitted `UPDATE t WHERE (…)` with no SET
- * clause — invalid SQL (sqlite parse error: near "WHERE"). The
- * contract is "never produce unexecutable SQL".
+/** One-line SQL comment; column names may contain line breaks. */
+function sqlComment(text: string): string {
+  return `-- ${text.replace(/[\r\n\u2028\u2029]+/g, " ")}`;
+}
+
+/** Why the UPDATE leaves this column of this row alone, or null. */
+function notUpdatable(
+  row: unknown[],
+  i: number,
+  opts: SerializeOptions,
+): string | null {
+  const readOnly = readOnlyKind(i, opts);
+  if (readOnly) return "filled in by the database";
+  const type = opts.columnTypes?.[String(i)] ?? "";
+  if (
+    opts.dialect === "mysql" &&
+    /^(geometry|point|linestring|polygon|multi\w+|geom(etry)?collection)$/i.test(type) &&
+    row[i] !== null
+  ) {
+    return "spatial value";
+  }
+  return losesDigits(row[i], type, opts.dialect) ? "too many digits to copy exactly" : null;
+}
+
+/** SQL Server decimals reach us as JS numbers, exact to 15 digits. */
+function losesDigits(v: unknown, type: string, dialect: LiteralDialect | undefined): boolean {
+  return (
+    dialect === "mssql" &&
+    typeof v === "number" &&
+    /^(decimal|numeric|money)/i.test(type) &&
+    String(v).replace(/e.*$/i, "").replace(/^-?0*\.?0*|\./g, "").length > 15
+  );
+}
+
+/** Serialize to UPDATE statements — SET on non-PK columns, WHERE on the whole
+ * primary key as it is in the database. Anything that could address the
+ * wrong rows (key missing from the result, NULL key) or that cannot run
+ * (nothing to set) becomes a comment saying why instead of a statement.
  */
 export function serializeSqlUpdates(
   columns: string[],
@@ -909,68 +1004,60 @@ export function serializeSqlUpdates(
   opts: SerializeOptions,
 ): string {
   if (rows.length === 0) return "";
-  // TASK-001: with positional hiddenIndices, name lookups must resolve to
-  // a VISIBLE position — otherwise `SELECT a.id, b.id` with one id hidden
-  // would read the hidden duplicate's value for SET/WHERE.
-  const hiddenIdx =
-    opts.hiddenIndices !== undefined
-      ? hiddenIndexSet(opts.hiddenIndices, columns.length)
-      : null;
-  // Build a column→index Map ONCE — indexOf per column is O(n²) on
-  // wide rows AND silently produces `col=NULL` when a PK column is
-  // missing from the schema (indexOf −1 yields undefined → NULL). With
-  // the Map an absent key is detectable; we still skip silently for
-  // schema drift rather than throw, matching the rest of the file.
-  const colIdx = new Map<string, number>();
-  for (let i = 0; i < columns.length; i++) {
-    if (hiddenIdx && hiddenIdx.has(i)) continue;
-    colIdx.set(columns[i], i);
+  if (opts.updatesUnavailable) {
+    return sqlComment(`no UPDATE statements: ${opts.updatesUnavailable}`);
   }
-  // hidden columns must NOT appear in generated SQL — the user never
-  // sees them in the grid, so exporting them would produce meaningless
-  // SET/WHERE clauses on metadata that the user can't edit.
-  const hidden = new Set(opts.hiddenColumns ?? []);
-  const visibleCols = hiddenIdx
-    ? columns.filter((_, i) => !hiddenIdx.has(i))
-    : columns.filter((c) => !hidden.has(c));
-  const pkCols = hiddenIdx
-    ? // Positional: a PK name qualifies only if some visible position
-      // carries it (colIdx holds visible positions only).
-      (opts.pkColumns.length > 0 ? opts.pkColumns : visibleCols).filter((c) =>
-        colIdx.has(c),
-      )
-    : (opts.pkColumns.length > 0 ? opts.pkColumns : visibleCols).filter(
-        (c) => !hidden.has(c),
-      );
-  const pkSet = new Set(pkCols);
-  const setCols = visibleCols.filter((c) => !pkSet.has(c));
+  const visible = visiblePositions(columns, opts);
+  const quote = (i: number): string => quoteExportIdentifier(columns[i], opts.dialect);
+  // Without a known key every column counts as key, so nothing is left to set.
+  const pkNames = opts.pkColumns.length > 0 ? opts.pkColumns : columns;
+  const pkSet = new Set(pkNames);
+  // A hidden key column still identifies the row; a visible twin wins.
+  const pkPos = opts.pkColumns.map(
+    (pk) => visible.find((i) => columns[i] === pk) ?? columns.indexOf(pk),
+  );
+  const missing = opts.pkColumns.filter((_, k) => pkPos[k] === -1);
+  if (missing.length > 0) {
+    return sqlComment(
+      `no UPDATE statements: primary key column ${missing.join(", ")} is not in the result`,
+    );
+  }
+  const seen = new Set<string>();
+  const setPos = visible.filter((i) => {
+    if (pkSet.has(columns[i]) || seen.has(columns[i])) return false;
+    seen.add(columns[i]);
+    return true;
+  });
   const out: string[] = [];
-  rows.forEach((row, rowIdx) => {
-    const setClause = setCols
-      .map((c) => {
-        const i = colIdx.get(c);
-        if (i === undefined) return null;
-        return `${quoteExportIdentifier(c, opts.dialect)}=${sqlLiteral(row[i])}`;
-      })
-      .filter((s): s is string => s !== null)
+  let lastNote = "";
+  rows.forEach((row, r) => {
+    const skip = (why: string): void => {
+      out.push(sqlComment(`row ${r + 1} skipped: ${why}`));
+    };
+    const original = opts.originalRows ? opts.originalRows[r] : row;
+    if (!original) return skip("new row, not saved yet");
+    const left = setPos.map((i) => notUpdatable(row, i, opts));
+    const note = setPos
+      .flatMap((i, k) => (left[k] ? [`${columns[i]} (${left[k]})`] : []))
       .join(", ");
-    if (!setClause) {
-      // R2: the reviewer flagged that `UPDATE t WHERE (…)` with no SET
-      // clause is invalid SQL (sqlite parse error: near "WHERE").
-      // Never produce unexecutable SQL — skip the row and emit a
-      // SQL comment so the user can see why nothing was generated.
-      out.push(`-- row ${rowIdx + 1} skipped: no non-key columns to update`);
-      return;
+    if (note && note !== lastNote) out.push(sqlComment(`not updated: ${note}`));
+    lastNote = note;
+    const setClause = setPos
+      .filter((_, k) => !left[k])
+      .map((i) => `${quote(i)}=${exportLiteral(row, i, opts, opts.originalRows ? original : undefined)}`)
+      .join(", ");
+    if (!setClause) return skip("no non-key columns to update");
+    const nullKey = pkPos.find((i) => original[i] === null || original[i] === undefined);
+    if (nullKey !== undefined) return skip(`primary key ${columns[nullKey]} is NULL`);
+    const inexact = pkPos.find((i) =>
+      losesDigits(original[i], opts.columnTypes?.[String(i)] ?? "", opts.dialect),
+    );
+    if (inexact !== undefined) {
+      return skip(`primary key ${columns[inexact]} has too many digits to copy exactly`);
     }
-    const whereClause = pkCols
-      .map((c) => {
-        const i = colIdx.get(c);
-        if (i === undefined) return null;
-        return `${quoteExportIdentifier(c, opts.dialect)}=${sqlLiteral(row[i])}`;
-      })
-      .filter((s): s is string => s !== null)
+    const whereClause = pkPos
+      .map((i) => equalsPredicate(quote(i), original[i], opts.dialect, opts.columnTypes?.[String(i)]))
       .join(" AND ");
-    // SET is non-empty here — plain `WHERE col=val` reads cleanly.
     out.push(`UPDATE ${opts.tableName} SET ${setClause} WHERE ${whereClause};`);
   });
   return out.join("\n");
@@ -989,42 +1076,23 @@ export function serializeWhereClause(
   const useRows =
     opts.selectedRows && opts.selectedRows.length > 0 ? opts.selectedRows : rows;
   if (useRows.length === 0) return "";
-  // TASK-001: positional hiddenIndices takes precedence; name lookups then
-  // resolve against visible positions only (see serializeSqlUpdates).
-  const hiddenIdx =
-    opts.hiddenIndices !== undefined
-      ? hiddenIndexSet(opts.hiddenIndices, columns.length)
-      : null;
-  // Same index Map rationale as serializeSqlUpdates — O(n²) → O(n) per
-  // row, and a missing PK column no longer silently yields `col=NULL`.
-  const colIdx = new Map<string, number>();
-  for (let i = 0; i < columns.length; i++) {
-    if (hiddenIdx && hiddenIdx.has(i)) continue;
-    colIdx.set(columns[i], i);
-  }
-  // Skip hidden columns so the exported `WHERE …` is built from
-  // user-visible PK columns only — host metadata never matches.
-  const hidden = new Set(opts.hiddenColumns ?? []);
-  // Positional fallback (no PK): one term per VISIBLE position, so hiding
-  // one duplicate of `a.id, b.id` yields a single id term, not two.
-  const visibleCols = hiddenIdx
-    ? columns.filter((_, i) => !hiddenIdx.has(i))
-    : columns;
-  const keyCols = hiddenIdx
-    ? (opts.pkColumns.length > 0 ? opts.pkColumns : visibleCols).filter((c) =>
-        colIdx.has(c),
-      )
-    : (opts.pkColumns.length > 0 ? opts.pkColumns : columns).filter(
-        (c) => !hidden.has(c),
-      );
+  const visible = visiblePositions(columns, opts);
+  const keys =
+    opts.pkColumns.length > 0
+      ? opts.pkColumns
+          .map((pk) => visible.find((i) => columns[i] === pk) ?? -1)
+          .filter((i) => i >= 0)
+      : visible;
+  if (keys.length === 0) return "";
   const groups = useRows.map((row) => {
-    const parts = keyCols
-      .map((c) => {
-        const i = colIdx.get(c);
-        if (i === undefined) return null;
-        return `${quoteExportIdentifier(c, opts.dialect)}=${sqlLiteral(row[i])}`;
-      })
-      .filter((s): s is string => s !== null);
+    const parts = keys.map((i) =>
+      equalsPredicate(
+        quoteExportIdentifier(columns[i], opts.dialect),
+        row[i],
+        opts.dialect,
+        opts.columnTypes?.[String(i)],
+      ),
+    );
     return `(${parts.join(" AND ")})`;
   });
   return `WHERE ${groups.join(" OR ")}`;

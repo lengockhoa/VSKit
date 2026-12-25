@@ -134,7 +134,7 @@ vi.mock("vscode", () => ({
   },
   ViewColumn: { Active: 1 },
   workspace: { workspaceFolders: undefined, fs: { readFile: vi.fn(async () => { throw new Error("ENOENT"); }) } },
-  EventEmitter: vi.fn().mockImplementation(() => new FakeEventEmitter<unknown>()),
+  EventEmitter: vi.fn(function () { return new FakeEventEmitter<unknown>(); }),
 }));
 
 const extUri = vscode.Uri.file("/ext");

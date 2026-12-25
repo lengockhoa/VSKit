@@ -37,7 +37,7 @@ vi.mock("pg", () => {
     connect: vi.fn(() => Promise.resolve(fakeClient)),
     end: vi.fn(() => Promise.resolve()),
   };
-  const PoolCtor = vi.fn(() => fakePool);
+  const PoolCtor = vi.fn(function () { return fakePool; });
   return { Pool: PoolCtor };
 });
 

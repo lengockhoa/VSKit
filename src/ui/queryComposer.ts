@@ -19,7 +19,8 @@
 //     boolean, null and temporal literals MUST come from the caller-supplied
 //     `typed[]` (via `sqlLiteral`); the display string is NEVER type-sniffed
 //     (a `varchar` `'007'` must stay a quoted string).
-import { sqlLiteral, SET_FILTER_BLANKS_DISPLAY } from "./resultsGridModel";
+import { sqlLiteral } from "../core/sqlLiteral";
+import { SET_FILTER_BLANKS_DISPLAY } from "./resultsGridModel";
 import { stripTrailingSemicolon } from "../core/text";
 import { quoteIdent, type Dialect } from "../core/saveStatements";
 import { getTableSortQuery } from "../adapters/mssql";
@@ -61,19 +62,24 @@ function isoStringOf(v: unknown): string | null {
  *
  * Temporal values get one extra dialect step that `sqlLiteral` does not do:
  * a `Date` (or canonical ISO string) is emitted with the `Z` suffix and the
- * `T` separator for postgres (which parses full ISO), but as a UTC-naive
- * `'YYYY-MM-DD HH:mm:ss.SSS'` literal for mysql/mssql (MSSQL `datetime2`
- * raises a conversion error on the trailing `Z`).
+ * `T` separator for postgres (which parses full ISO), but UTC-naive for
+ * mysql/mssql, whose zone-less types reject the trailing `Z`. SQL Server
+ * keeps the `T`: without it `datetime` reads day and month in the order of
+ * the login's language.
  *
- * Numbers/bigints come out unquoted, booleans as TRUE/FALSE, null as NULL —
- * all from `sqlLiteral`, never reimplemented here.
+ * Numbers/bigints come out unquoted, booleans in the dialect's spelling, null
+ * as NULL — all from `sqlLiteral`, never reimplemented here.
  */
-function typedLiteral(v: unknown, dialect: Dialect): string {
-  const iso = isoStringOf(v);
-  if (iso !== null && dialect !== "postgres") {
-    return sqlLiteral(iso.replace("T", " ").replace(/Z$/, ""));
+function typedLiteral(v: unknown, dialect: Dialect, type?: string): string {
+  // Text that merely looks like a timestamp must match exactly as stored.
+  const iso = isStringColumnType(type) ? null : isoStringOf(v);
+  if (iso !== null && dialect === "mysql") {
+    return sqlLiteral(iso.replace("T", " ").replace(/Z$/, ""), dialect, type);
   }
-  return sqlLiteral(v);
+  if (iso !== null && dialect === "mssql") {
+    return sqlLiteral(iso.replace(/Z$/, ""), dialect, type);
+  }
+  return sqlLiteral(v, dialect, type);
 }
 
 /**
@@ -168,7 +174,12 @@ export function buildFilterWhere(
         hasNull = true;
         return;
       }
-      inList.push(useTyped ? typedLiteral(typed[i], dialect) : sqlLiteral(display));
+      const type = options?.columnTypes?.[field];
+      inList.push(
+        useTyped
+          ? typedLiteral(typed[i], dialect, type)
+          : sqlLiteral(display, dialect, type),
+      );
     });
 
     const parts: string[] = [];

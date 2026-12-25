@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { ConnectionManager } from "./core/connectionManager";
 import { createAdapter } from "./adapters/factory";
 import { hasAdapterCapability } from "./adapters/types";
-import { QueryRunner } from "./core/queryRunner";
+import { QueryRunner, type ResultOrigin, type StatementResult } from "./core/queryRunner";
 import { ResultsPanel, type SaveContext } from "./ui/resultsPanel";
 import { createStatusBar, type StatusBarWrapper } from "./ui/statusBar";
 import {
@@ -733,16 +733,30 @@ export async function activate(
         .getConfiguration("VSKit")
         .get<number>("queryTimeoutSeconds") ?? 300) * 1000,
   });
+  // Statements run with the pinned schema in effect, so an unqualified table
+  // must be looked up there too, not in the server's default schema.
+  const activeOrigin = (): ResultOrigin | undefined => {
+    const active = mgr.getActive();
+    if (!active) return undefined;
+    const schema = mgr.getActiveSchema(active.id);
+    return { connectionId: active.id, driver: active.driver, ...(schema ? { schema } : {}) };
+  };
   // TASK-503 — Save flow dependencies: dialect (from active connection) +
   // PK metadata via DbAdapter.listColumns. Cached at construction; the
   // adapter is fetched lazily (matches QueryRunner.adapterProvider pattern).
   const saveContext: SaveContext = {
     getDriver: () => mgr.getActive()?.driver ?? null,
+    getOrigin: activeOrigin,
+    // Its own cached connection: the active one may be held by an open cursor.
+    describeTable: async (table, schema, connectionId) => {
+      const cfg = mgr.listConnections().find((c) => c.id === connectionId);
+      return cfg ? (await mgr.getAdapterFor(cfg)).listColumns(table, schema) : null;
+    },
     getManualCommit: () => mgr.getActive()?.manualCommit === true,
     listPkColumns: async (schema: string, table: string): Promise<string[]> => {
       try {
         const adapter = await mgr.getAdapter();
-        const cols = await adapter.listColumns(table, schema || undefined);
+        const cols = await adapter.listColumns(table, schema || activeOrigin()?.schema);
         return cols.filter((c) => c.isPrimaryKey === true).map((c) => c.name);
       } catch {
         return [];
@@ -756,7 +770,7 @@ export async function activate(
     ): Promise<Record<string, string>> => {
       try {
         const adapter = await mgr.getAdapter();
-        const cols = await adapter.listColumns(table, schema || undefined);
+        const cols = await adapter.listColumns(table, schema || activeOrigin()?.schema);
         const types: Record<string, string> = {};
         for (const c of cols) types[c.name] = c.dataType;
         return types;
@@ -3705,6 +3719,15 @@ export async function runStatements(
   // panel. Non-BigQuery header remains byte-identical to the prior format.
   const header = buildRunHeader(isoTime, active, /* jobRef */ null);
   const appendBase = runner.getResults().length;
+  // Taken now: the user may switch connection or schema while this runs.
+  const schema = active ? mgr.getActiveSchema?.(active.id) : undefined;
+  const origin: ResultOrigin | undefined = active
+    ? { connectionId: active.id, driver: active.driver, ...(schema ? { schema } : {}) }
+    : undefined;
+  const stampOrigin = (results: StatementResult[]): StatementResult[] => {
+    if (origin) for (const stmt of results.slice(appendBase)) stmt.origin = origin;
+    return results;
+  };
   // TASK-ARP02-004 — host-side ownership gates. Two gaps the panel-internal
   // session epoch (TASK-ARP02-002) cannot close, because these calls are
   // extension code calling INTO the panel, not panel continuations:
@@ -3733,7 +3756,7 @@ export async function runStatements(
     const results = await runner.run(rewritten, () => {
       // Each onUpdate re-render the panel (skip after teardown started).
       if (!deactivating) {
-        panel.render(runner.getResults(), header, { appendBase });
+        panel.render(stampOrigin(runner.getResults()), header, { appendBase });
       }
     }, { append: true, ...runnerOpts });
     if (!deactivating) {
@@ -3767,6 +3790,7 @@ export async function runStatements(
       // post-settle render carries the marker; the streaming
       // `onUpdate` path above intentionally does NOT stamp.
       stampStatementKind(runSlice);
+      stampOrigin(results);
       const liveJobRef = pickJobRefFromRun(runSlice);
       const finalHeader = buildRunHeader(isoTime, active, liveJobRef);
       panel.render(results, finalHeader, { appendBase });

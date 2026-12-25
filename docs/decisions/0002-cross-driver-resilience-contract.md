@@ -456,6 +456,11 @@ passed (24)`. §2.1 citations updated accordingly (`:315-338`).
 
 ## Probe: MySQL
 
+> **Update 2026-12-25 (v1.57.0):** the pool no longer passes `acquireTimeout`.
+> mysql2 never implemented it and warns that it will become an error. The bound
+> itself is unchanged: the adapter's own race on `POOL_ACQUIRE_TIMEOUT_MS`
+> enforces it. The measurements below are kept as recorded.
+
 *(appended by TASK-ARP05-002, wave 1 — measured RED/GREEN evidence for §4,
 the chosen acquire bound, and the mysql2 option-support measurement.)*
 

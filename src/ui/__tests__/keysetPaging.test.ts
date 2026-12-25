@@ -464,12 +464,9 @@ describe("stripTrailingSemicolon integration with the gate", () => {
 });
 
 // ---------------------------------------------------------------------------
-// literalForKey ↔ sqlLiteral drift pin (reviewer minor, TASK-004)
+// Key literals come from the shared sqlLiteral
 // ---------------------------------------------------------------------------
-// literalForKey deliberately duplicates sqlLiteral's escaping posture without
-// importing the grid model (pure module). Pin the two against each other so a
-// silent drift (e.g. adding backslash escapes) is caught by this suite.
-describe("literalForKey mirrors sqlLiteral (no drift)", () => {
+describe("a key value in the paging predicate", () => {
   it.each([
     [42, "42"],
     [Number.NaN, "NULL"],

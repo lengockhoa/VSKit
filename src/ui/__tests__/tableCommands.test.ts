@@ -50,7 +50,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("vscode", () => ({
-  EventEmitter: vi.fn().mockImplementation(() => {
+  EventEmitter: vi.fn().mockImplementation(function () {
     const listeners: Array<(e: unknown) => void> = [];
     return { event: (l: (e: unknown) => void) => { listeners.push(l); return { dispose: () => {} }; }, fire: (e: unknown) => listeners.slice().forEach(l => l(e)), dispose: () => listeners.splice(0) };
   }),
@@ -1692,47 +1692,47 @@ describe("tableCommands — buildInsertTemplate (pure)", () => {
   });
 });
 
+// Hoisted mock fns so vi.mock factories (which run before imports resolve)
+// can hand the same instances back via sampleDataAi + AiConfigStore.
+const aiHarness = vi.hoisted(() => ({
+  generate: vi.fn(async (_deps: unknown) => ({ inserted: 3 })),
+  pickInsertableColumns: vi.fn(
+    (_tableName: string, cols: PgColumnRow[]) => cols,
+  ),
+}));
+const configHarness = vi.hoisted(() => ({
+  loadConfig: vi.fn(async () => null as unknown),
+}));
+// Hoisted console seam recorder — tableCommands.ts calls
+// openConsoleWithTemplate(name, buffer); we replace the import target with
+// a stub fn so the test can assert what was seeded without touching the
+// real ConsolePanel / vscode extension module.
+const consoleSeam = vi.hoisted(() => ({
+  openConsoleWithTemplate: vi.fn(
+    (_name: string, _buffer: string): void => {},
+  ),
+}));
+
+vi.mock("../sampleDataAi", () => ({
+  aiGenerateSampleData: aiHarness.generate,
+  buildSampleDataPrompt: vi.fn(),
+  pickInsertableColumns: aiHarness.pickInsertableColumns,
+  parseInsertStatements: vi.fn(),
+}));
+
+vi.mock("../../ai/config", () => ({
+  AiConfigStore: class FakeStore {
+    constructor(_ctx: unknown) {}
+    loadConfig = configHarness.loadConfig;
+    loadSettings = vi.fn();
+    loadApiKey = vi.fn();
+    save = vi.fn();
+    clear = vi.fn();
+    static defaults = () => ({});
+  },
+}));
+
 describe("tableCommands — VSKit.generateSampleData (TASK-UX1-003 console templates)", () => {
-  // Hoisted mock fns so vi.mock factories (which run before imports resolve)
-  // can hand the same instances back via sampleDataAi + AiConfigStore.
-  const aiHarness = vi.hoisted(() => ({
-    generate: vi.fn(async (_deps: unknown) => ({ inserted: 3 })),
-    pickInsertableColumns: vi.fn(
-      (_tableName: string, cols: PgColumnRow[]) => cols,
-    ),
-  }));
-  const configHarness = vi.hoisted(() => ({
-    loadConfig: vi.fn(async () => null as unknown),
-  }));
-  // Hoisted console seam recorder — tableCommands.ts calls
-  // openConsoleWithTemplate(name, buffer); we replace the import target with
-  // a stub fn so the test can assert what was seeded without touching the
-  // real ConsolePanel / vscode extension module.
-  const consoleSeam = vi.hoisted(() => ({
-    openConsoleWithTemplate: vi.fn(
-      (_name: string, _buffer: string): void => {},
-    ),
-  }));
-
-  vi.mock("../sampleDataAi", () => ({
-    aiGenerateSampleData: aiHarness.generate,
-    buildSampleDataPrompt: vi.fn(),
-    pickInsertableColumns: aiHarness.pickInsertableColumns,
-    parseInsertStatements: vi.fn(),
-  }));
-
-  vi.mock("../../ai/config", () => ({
-    AiConfigStore: class FakeStore {
-      constructor(_ctx: unknown) {}
-      loadConfig = configHarness.loadConfig;
-      loadSettings = vi.fn();
-      loadApiKey = vi.fn();
-      save = vi.fn();
-      clear = vi.fn();
-      static defaults = () => ({});
-    },
-  }));
-
   interface CtxOpts { subscriptions?: unknown[]; }
   function makeCtx(opts: CtxOpts = {}): ExtensionContext {
     return {

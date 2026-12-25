@@ -38,11 +38,11 @@ vi.mock("vscode", () => ({
   },
   ViewColumn: { Active: 1 },
   workspace: { workspaceFolders: undefined },
-  EventEmitter: vi.fn().mockImplementation(() => ({
+  EventEmitter: vi.fn(function () { return {
     event: vi.fn(),
     fire: vi.fn(),
     dispose: vi.fn(),
-  })),
+  }; }),
 }));
 
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";

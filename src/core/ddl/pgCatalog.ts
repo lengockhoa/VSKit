@@ -9,6 +9,8 @@
 // wrap in `"…"` and double internal `"`). SQL identifiers never interpolate
 // raw into the template; $1/$2 bind through pool params.
 
+import { parseRelationName, qualifiedRelationSql } from "./regclass";
+
 // =============================================================================
 // Public types — TASK-AF-001 §Interfaces (consumed by AF-002 schema tree).
 // =============================================================================
@@ -165,7 +167,7 @@ export function constraintsSql(_schema?: string, _table?: string): string {
            ARRAY[]::name[]
          ) AS conkeycols,
          pg_get_constraintdef(con.oid, true) AS consrc,
-         con.confrelid::regclass::text AS confrelidname,
+         ${qualifiedRelationSql("con.confrelid")} AS confrelidname,
          (
            SELECT array_agg(a.attname ORDER BY k.ord)
              FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
@@ -432,7 +434,7 @@ export function rowsToConstraints(rows: unknown[]): TableConstraintInfo[] {
     } else if (ctype === "u") {
       out.push({ name: r.conname, type: "unique", columns });
     } else if (ctype === "f") {
-      const ref = parseRegclassText(r.confrelidname);
+      const ref = parseRelationName(r.confrelidname);
       const refCols = Array.isArray(r.confkeycols)
         ? r.confkeycols.map((c) => String(c))
         : [];
@@ -449,17 +451,6 @@ export function rowsToConstraints(rows: unknown[]): TableConstraintInfo[] {
     // Unknown contype → skipped silently (mirrors pgIntrospect.rowsToSpec).
   }
   return out;
-}
-
-/** Strip `public.users` → `{ schema: "public", table: "users" }`. */
-function parseRegclassText(raw: string | null | undefined): {
-  table: string;
-  schema?: string;
-} {
-  if (typeof raw !== "string" || raw.length === 0) return { table: "" };
-  const dot = raw.lastIndexOf(".");
-  if (dot < 0) return { table: raw };
-  return { schema: raw.slice(0, dot), table: raw.slice(dot + 1) };
 }
 
 /**

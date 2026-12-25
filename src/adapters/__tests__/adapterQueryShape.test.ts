@@ -94,7 +94,7 @@ vi.mock("pg", () => {
     }),
     end: vi.fn(() => Promise.resolve()),
   };
-  const PoolCtor = vi.fn(() => fakePool);
+  const PoolCtor = vi.fn(function () { return fakePool; });
   return { Pool: PoolCtor, Client: vi.fn(() => fakeClient) };
 });
 
@@ -633,7 +633,7 @@ function mockMysqlConnection(
     releases: 0,
     destroy: () => undefined,
     query: (sql, values) => {
-      const text = String(sql);
+      const text = typeof sql === "string" ? sql : (sql as { sql: string }).sql;
       conn.queries.push({
         sql: text,
         values: Array.isArray(values) ? values : undefined,
@@ -887,7 +887,7 @@ function mockMysqlTxConnection(
     queries: [],
     releases: 0,
     query: (sql, values) => {
-      const text = String(sql);
+      const text = typeof sql === "string" ? sql : (sql as { sql: string }).sql;
       conn.queries.push({
         sql: text,
         values: Array.isArray(values) ? values : undefined,

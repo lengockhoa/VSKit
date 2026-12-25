@@ -112,6 +112,24 @@ export interface ExportFileMessage {
   text: string;
 }
 
+/** SQL formats are written by the host: only it knows the table, its key and
+ *  its column types. */
+export interface ExportRowsMessage {
+  type: "exportRows";
+  to: "clipboard" | "file";
+  index: number;
+  format: ExportFormat;
+  /** Must equal the statement's result columns. */
+  columns: string[];
+  /** Cells as shown, unsaved edits included, in full column order. */
+  rows: unknown[][];
+  /** Column positions left out of the output. */
+  hiddenIndices: number[];
+  /** Per row the values in the database, `null` for an unsaved new row.
+   *  Absent = `rows` are the database values. */
+  originalRows?: Array<unknown[] | null>;
+}
+
 export interface ReadyMessage {
   type: "ready";
 }
@@ -124,6 +142,7 @@ export type WebviewMessage =
   | CancelMessage
   | CopyMessage
   | ExportFileMessage
+  | ExportRowsMessage
   | SaveEditsMessage
   | RetryFailedRowsMessage
   | RequeryMessage
